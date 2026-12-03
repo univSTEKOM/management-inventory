@@ -74,6 +74,7 @@ class UserResource extends Resource
                 Components\TextInput::make('password')
                     ->label('Password')
                     ->password()
+                    ->revealable()
                     ->dehydrateStateUsing(fn ($state) => Hash::make($state))
                     ->dehydrated(fn (?string $state): bool => filled($state))
                     ->required(fn (string $context): bool => $context === 'create')
@@ -349,6 +350,7 @@ class UserResource extends Resource
                             Components\TextInput::make('password')
                                 ->label('Password Baru')
                                 ->password()
+                                ->revealable()
                                 ->required()
                                 ->minLength(8)
                                 ->same('password_confirmation'),
@@ -356,6 +358,7 @@ class UserResource extends Resource
                             Components\TextInput::make('password_confirmation')
                                 ->label('Konfirmasi Password Baru')
                                 ->password()
+                                ->revealable()
                                 ->required(),
                         ])
                         ->action(function (User $record, array $data) {
