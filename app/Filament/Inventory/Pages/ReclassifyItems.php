@@ -3,6 +3,7 @@
 namespace App\Filament\Inventory\Pages;
 
 use App\Models\Asset;
+use App\Models\Category;
 use App\Models\InventoryBalance;
 use App\Models\ItemReclassification;
 use App\Models\Location;
@@ -233,9 +234,54 @@ class ReclassifyItems extends Page implements HasForms
             'labels' => self::LABELS,
             'supply' => $supply,
             'rows' => $rows,
+            'hidden' => $rows ? $this->hiddenSummary($supply) : null,
             'history' => ItemReclassification::with(['user', 'sourceClassification', 'destinationClassification'])
                 ->latest('id')->paginate(15, pageName: 'historyPage'),
             'result' => $this->resultId ? ItemReclassification::with('lines')->find($this->resultId) : null,
+        ];
+    }
+
+    /**
+     * Barang cocok pencarian yang tidak tampil di daftar, beserta alasannya, supaya tidak
+     * hilang tanpa penjelasan: kategori belum terhubung ke klasifikasi tujuan, atau status
+     * barang bukan Tersedia/Aktif (misal sedang dipinjam atau dalam perbaikan).
+     *
+     * @return array{unlinked:int,categories:list<string>,status:array<string,int>}
+     */
+    private function hiddenSummary(bool $supply): array
+    {
+        $term = '%'.trim($this->search).'%';
+        $destination = $this->destination;
+
+        if ($supply) {
+            $base = InventoryBalance::query()->where('quantity', '>', 0)
+                ->when(filled($this->search), fn ($query) => $query->where(fn ($query) => $query
+                    ->where('name', 'like', $term)->orWhere('master_barcode', 'like', $term)));
+        } else {
+            $base = Asset::query()
+                ->whereHas('classification', fn ($query) => $query->where('slug', $this->source))
+                ->when(filled($this->search), fn ($query) => $query->where(fn ($query) => $query
+                    ->where('name', 'like', $term)->orWhere('barcode', 'like', $term)->orWhere('inventory_number', 'like', $term)));
+        }
+
+        $unlinkedQuery = (clone $base)
+            ->when(! $supply, fn ($query) => $query->whereIn('status', MutationValidationService::ELIGIBLE_STATUSES))
+            ->whereDoesntHave('category.classifications', fn ($query) => $query->where('slug', $destination));
+
+        $categoryIds = (clone $unlinkedQuery)->pluck('category_id')->unique();
+
+        $status = $supply ? [] : (clone $base)
+            ->whereNotIn('status', MutationValidationService::ELIGIBLE_STATUSES)
+            ->whereHas('category.classifications', fn ($query) => $query->where('slug', $destination))
+            ->selectRaw('status, COUNT(*) as total')->groupBy('status')->pluck('total', 'status')
+            ->mapWithKeys(fn ($total, $code) => [(ItemReclassificationService::STATUS_LABELS[$code] ?? $code) => (int) $total])
+            ->all();
+
+        return [
+            'unlinked' => (clone $unlinkedQuery)->count(),
+            'categories' => $categoryIds->isEmpty() ? [] : Category::whereIn('id', $categoryIds->filter())->orderBy('name')->pluck('name')->all(),
+            'has_no_category' => $categoryIds->contains(null),
+            'status' => $status,
         ];
     }
 

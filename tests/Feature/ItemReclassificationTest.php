@@ -219,6 +219,34 @@ class ItemReclassificationTest extends TestCase
             ->assertDontSee('Ruangan Tujuan Baru');
     }
 
+    public function test_page_explains_why_matching_items_are_hidden(): void
+    {
+        $this->withoutVite();
+        $unlinkedCategory = Category::factory()->create(['name' => 'PERLENGKAPAN LISTRIK']);
+        $unlinkedCategory->classifications()->attach($this->classes['inventaris']);
+
+        $hiddenByCategory = $this->asset('inventaris', null, $this->room);
+        $hiddenByCategory->update(['category_id' => $unlinkedCategory->id, 'inventory_number' => 'INV0025754']);
+        $borrowed = $this->asset('inventaris', null, $this->room);
+        $borrowed->update(['status' => 'borrowed']);
+        $visible = $this->asset('inventaris', null, $this->room);
+        $visible->update(['status' => 'stock']);
+
+        $component = Livewire::test(ReclassifyItems::class)
+            ->set('source', 'inventaris')
+            ->set('destination', 'barang-habis-pakai')
+            ->set('search', 'INV0025754');
+
+        $this->assertSame(0, $component->viewData('rows')->total());
+        $component->assertSee('Ada barang yang tidak ditampilkan')
+            ->assertSee('PERLENGKAPAN LISTRIK');
+
+        $component->set('search', '');
+        $this->assertSame(1, $component->viewData('rows')->total());
+        $component->assertSee('1 unit')
+            ->assertSee('berstatus Dipinjam');
+    }
+
     public function test_page_groups_identical_items_per_building_across_rooms(): void
     {
         $this->withoutVite();

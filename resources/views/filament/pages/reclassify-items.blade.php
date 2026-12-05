@@ -114,6 +114,29 @@
                     </div>
                 @endif
 
+                {{-- Barang yang cocok tetapi tidak ditampilkan, lengkap dengan alasannya --}}
+                @if ($hidden && ($hidden['unlinked'] > 0 || $hidden['status'] !== []))
+                    <div class="p-3.5 rounded-xl bg-warning-50 dark:bg-warning-950/40 border border-warning-200 dark:border-warning-800 text-xs text-warning-700 dark:text-warning-300 space-y-1.5">
+                        <div class="flex items-center gap-2 font-bold text-sm">
+                            <x-filament::icon icon="heroicon-m-exclamation-triangle" class="w-5 h-5 text-warning-600 dark:text-warning-400 shrink-0" />
+                            <span>Ada barang yang tidak ditampilkan{{ filled($search) ? ' untuk pencarian ini' : '' }}</span>
+                        </div>
+                        <ul class="list-disc list-inside space-y-1 pl-6">
+                            @if ($hidden['unlinked'] > 0)
+                                <li>
+                                    <strong>{{ $hidden['unlinked'] }} {{ $supply ? 'stok' : 'unit' }}</strong>
+                                    karena kategorinya belum terhubung ke klasifikasi <strong>{{ $labels[$destination] ?? $destination }}</strong>:
+                                    {{ collect($hidden['categories'])->when($hidden['has_no_category'], fn ($names) => $names->push('Tanpa Kategori'))->implode(', ') }}.
+                                    Hubungkan kategori itu di master Kategori, lalu muat ulang halaman ini.
+                                </li>
+                            @endif
+                            @foreach ($hidden['status'] as $statusLabel => $total)
+                                <li><strong>{{ $total }} unit</strong> berstatus {{ $statusLabel }} (hanya barang Tersedia/Aktif yang bisa direklasifikasi).</li>
+                            @endforeach
+                        </ul>
+                    </div>
+                @endif
+
                 @if ($supply)
                     <div class="p-3.5 rounded-xl bg-blue-50/70 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800/60 text-xs text-blue-700 dark:text-blue-300 flex items-start gap-2.5">
                         <x-filament::icon icon="heroicon-m-information-circle" class="w-5 h-5 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5" />
