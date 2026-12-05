@@ -8,15 +8,25 @@ use App\Models\ItemReclassification;
 use App\Models\Location;
 use App\Services\ItemReclassificationService;
 use App\Services\MutationValidationService;
+use Filament\Forms\Components\Select;
+use Filament\Forms\Components\TextInput;
+use Filament\Forms\Concerns\InteractsWithForms;
+use Filament\Forms\Contracts\HasForms;
 use Filament\Pages\Page;
+use Filament\Schemas\Schema;
+use Illuminate\Contracts\Pagination\LengthAwarePaginator;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Str;
 use Livewire\Attributes\Locked;
 use Livewire\WithPagination;
 
-class ReclassifyItems extends Page
+class ReclassifyItems extends Page implements HasForms
 {
+    use InteractsWithForms;
     use WithPagination;
+
+    public const LABELS = ['aset' => 'Aset', 'inventaris' => 'Inventaris', 'barang-habis-pakai' => 'BHP'];
 
     protected string $view = 'filament.pages.reclassify-items';
 
@@ -24,22 +34,23 @@ class ReclassifyItems extends Page
 
     protected static ?string $title = 'Reklasifikasi Barang';
 
-    public string $source = '';
+    public ?string $source = null;
 
-    public string $destination = '';
+    public ?string $destination = null;
 
     public string $search = '';
 
     public array $selected = [];
 
-    public array $quantities = [];
-
     public ?int $locationId = null;
 
-    public string $reason = '';
+    public ?string $reason = null;
 
     #[Locked]
     public array $preview = [];
+
+    #[Locked]
+    public array $leftovers = [];
 
     #[Locked]
     public string $token;
@@ -57,10 +68,75 @@ class ReclassifyItems extends Page
         $this->token = (string) Str::uuid();
     }
 
+    public function sourceForm(Schema $schema): Schema
+    {
+        return $schema->components([
+            Select::make('source')
+                ->label('Klasifikasi Asal')
+                ->placeholder('Pilih klasifikasi asal')
+                ->prefixIcon('heroicon-m-arrow-up-tray')
+                ->options(self::LABELS)
+                ->native(false)
+                ->required()
+                ->live(),
+        ]);
+    }
+
+    public function destinationForm(Schema $schema): Schema
+    {
+        return $schema->components([
+            Select::make('destination')
+                ->label('Klasifikasi Tujuan')
+                ->placeholder('Pilih klasifikasi tujuan')
+                ->prefixIcon('heroicon-m-arrow-down-tray')
+                ->options(self::LABELS)
+                ->disableOptionWhen(fn (string $value): bool => $value === $this->source)
+                ->native(false)
+                ->required()
+                ->live(),
+        ]);
+    }
+
+    public function detailsForm(Schema $schema): Schema
+    {
+        return $schema
+            ->columns(['md' => 2])
+            ->components([
+                Select::make('locationId')
+                    ->label('Ruangan Tujuan Baru')
+                    ->placeholder('Pertahankan ruangan asal masing-masing')
+                    ->prefixIcon('heroicon-m-map-pin')
+                    ->options(fn (): array => Location::with('campus')->orderBy('name')->get()
+                        ->mapWithKeys(fn (Location $location) => [
+                            $location->id => trim(($location->campus?->name ? $location->campus->name.' — ' : '').$location->name),
+                        ])->all())
+                    ->searchable()
+                    ->native(false)
+                    ->live()
+                    ->helperText('Kosongkan untuk tetap di ruangan asal, atau pilih satu ruangan untuk konsolidasi stok.')
+                    ->visible(fn (): bool => $this->involvesSupply()),
+                TextInput::make('reason')
+                    ->label('Alasan Reklasifikasi')
+                    ->placeholder('Contoh: Koreksi pembukuan inventaris ke aset tetap')
+                    ->prefixIcon('heroicon-m-document-text')
+                    ->maxLength(5000)
+                    ->helperText('Opsional. Dicatat di riwayat reklasifikasi.')
+                    ->columnSpan(fn (): int|string => $this->involvesSupply() ? 1 : 'full'),
+            ]);
+    }
+
+    private function involvesSupply(): bool
+    {
+        return in_array($this->source, ItemReclassificationService::slugs(), true)
+            && in_array($this->destination, ItemReclassificationService::slugs(), true)
+            && $this->source !== $this->destination
+            && in_array(ItemReclassificationService::SLUG_SUPPLY, [$this->source, $this->destination], true);
+    }
+
     public function updated(string $property): void
     {
         if ($property === 'source') {
-            $this->selected = $this->quantities = [];
+            $this->selected = [];
         }
 
         if (in_array($property, ['source', 'destination', 'search'], true)) {
@@ -68,7 +144,7 @@ class ReclassifyItems extends Page
         }
 
         if ($property !== 'search') {
-            $this->preview = [];
+            $this->preview = $this->leftovers = [];
         }
     }
 
@@ -81,8 +157,7 @@ class ReclassifyItems extends Page
     public function deselectAll(): void
     {
         $this->selected = [];
-        $this->quantities = [];
-        $this->preview = [];
+        $this->preview = $this->leftovers = [];
     }
 
     public function toggleGroup(array $ids): void
@@ -111,6 +186,7 @@ class ReclassifyItems extends Page
         ]);
 
         $this->preview = $service->preview($this->source, $this->destination, $this->selection(), $this->options());
+        $this->leftovers = $service->leftoverUnits($this->source, $this->selected);
     }
 
     public function confirm(ItemReclassificationService $service): void
@@ -124,17 +200,15 @@ class ReclassifyItems extends Page
             $this->options(), $this->token, ItemReclassificationService::fingerprint($this->preview));
 
         $this->resultId = $transaction->id;
-        $this->preview = $this->selected = $this->quantities = [];
+        $this->preview = $this->leftovers = $this->selected = [];
         $this->token = (string) Str::uuid();
     }
 
+    /**
+     * Daftar id aset atau id stok BHP. Stok BHP selalu direklasifikasi seluruh saldonya.
+     */
     private function selection(): array
     {
-        if ($this->source === ItemReclassificationService::SLUG_SUPPLY) {
-            return array_intersect_key($this->quantities, array_flip($this->selected))
-                + array_fill_keys($this->selected, 1);
-        }
-
         return $this->selected;
     }
 
@@ -152,29 +226,122 @@ class ReclassifyItems extends Page
         if (in_array($this->source, ItemReclassificationService::slugs(), true)
             && in_array($this->destination, ItemReclassificationService::slugs(), true)
             && $this->destination !== $this->source) {
-            $query = $supply
-                ? InventoryBalance::query()->where('quantity', '>', 0)
-                : Asset::query()->whereIn('status', MutationValidationService::ELIGIBLE_STATUSES)
-                    ->whereHas('classification', fn ($query) => $query->where('slug', $this->source));
-
-            $barcode = $supply ? 'master_barcode' : 'barcode';
-            $term = '%'.trim($this->search).'%';
-            $rows = $query->with(['location.campus', 'category'])
-                ->whereHas('category.classifications', fn ($query) => $query->where('slug', $this->destination))
-                ->when(filled($this->search), fn ($query) => $query->where(fn ($query) => $query
-                    ->where('name', 'like', $term)->orWhere($barcode, 'like', $term)))
-                ->orderBy('name')->orderBy('id')->paginate(25);
+            $rows = $supply ? $this->supplyGroups() : $this->assetGroups();
         }
 
         return [
-            'labels' => ['aset' => 'Aset', 'inventaris' => 'Inventaris', 'barang-habis-pakai' => 'BHP'],
+            'labels' => self::LABELS,
             'supply' => $supply,
             'rows' => $rows,
-            'locations' => Location::with('campus')->orderBy('name')->get(),
             'history' => ItemReclassification::with(['user', 'sourceClassification', 'destinationClassification'])
                 ->latest('id')->paginate(15, pageName: 'historyPage'),
             'result' => $this->resultId ? ItemReclassification::with('lines')->find($this->resultId) : null,
         ];
+    }
+
+    private function eligibleAssets(): Builder
+    {
+        return Asset::query()
+            ->whereIn('status', MutationValidationService::ELIGIBLE_STATUSES)
+            ->whereHas('classification', fn ($query) => $query->where('slug', $this->source))
+            ->whereHas('category.classifications', fn ($query) => $query->where('slug', $this->destination));
+    }
+
+    private function eligibleBalances(): Builder
+    {
+        return InventoryBalance::query()
+            ->where('quantity', '>', 0)
+            ->whereHas('category.classifications', fn ($query) => $query->where('slug', $this->destination));
+    }
+
+    /**
+     * Aset/Inventaris dikelompokkan per (nama, merk, kategori, gedung).
+     */
+    private function assetGroups(): LengthAwarePaginator
+    {
+        return $this->groupPerBuilding(
+            fn () => $this->eligibleAssets(),
+            withUnit: false,
+            searchHaving: "MAX(name LIKE ?) = 1 OR MAX(barcode LIKE ?) = 1 OR MAX(COALESCE(inventory_number, '') LIKE ?) = 1",
+            searchTerms: 3,
+            with: ['location', 'campus', 'category'],
+        );
+    }
+
+    /**
+     * Stok BHP dikelompokkan per (nama, merk, kategori, satuan, gedung); tiap stok per ruangan
+     * ikut seluruh saldonya.
+     */
+    private function supplyGroups(): LengthAwarePaginator
+    {
+        return $this->groupPerBuilding(
+            fn () => $this->eligibleBalances(),
+            withUnit: true,
+            searchHaving: 'MAX(name LIKE ?) = 1 OR MAX(master_barcode LIKE ?) = 1',
+            searchTerms: 2,
+            with: ['location', 'campus', 'category'],
+        );
+    }
+
+    /**
+     * Pengelompokan dilakukan di level query, sehingga satu grup selalu memuat seluruh baris
+     * sejenis di gedung itu (tidak terpotong paginasi). Setiap grup membawa relasi `units`.
+     * Pencarian memilih grup, bukan memotong isinya: grup tampil utuh bila ada baris yang cocok.
+     *
+     * @param  \Closure(): Builder  $base
+     */
+    private function groupPerBuilding(\Closure $base, bool $withUnit, string $searchHaving, int $searchTerms, array $with): LengthAwarePaginator
+    {
+        $nameExpr = 'LOWER(TRIM(name))';
+        $brandExpr = "LOWER(TRIM(COALESCE(brand, '')))";
+        $unitExpr = "LOWER(TRIM(COALESCE(unit, '')))";
+        $term = '%'.trim($this->search).'%';
+
+        $select = "{$nameExpr} as group_name, {$brandExpr} as group_brand, category_id, campus_id, COUNT(*) as row_count";
+        $groupBy = "{$nameExpr}, {$brandExpr}, category_id, campus_id";
+        if ($withUnit) {
+            $select .= ", {$unitExpr} as group_unit, SUM(quantity) as total_quantity";
+            $groupBy .= ", {$unitExpr}";
+        }
+
+        $groups = $base()
+            ->selectRaw($select)
+            ->groupByRaw($groupBy)
+            ->when(filled($this->search), fn ($query) => $query->havingRaw($searchHaving, array_fill(0, $searchTerms, $term)))
+            ->orderBy('group_name')->orderBy('group_brand')->orderBy('category_id')->orderBy('campus_id')
+            ->paginate(25);
+
+        if ($groups->isEmpty()) {
+            return $groups;
+        }
+
+        $keyOf = fn ($row, bool $isGroup) => ItemReclassificationService::groupKey(
+            $isGroup ? $row->group_name : $row->name,
+            $isGroup ? $row->group_brand : $row->brand,
+            $row->category_id,
+            $row->campus_id,
+            $withUnit ? ($isGroup ? $row->group_unit : $row->unit) : null,
+        );
+
+        $rows = $base()
+            ->with($with)
+            ->where(function (Builder $query) use ($groups, $nameExpr, $brandExpr, $unitExpr, $withUnit) {
+                foreach ($groups as $group) {
+                    $query->orWhere(fn (Builder $query) => $query
+                        ->whereRaw("{$nameExpr} = ?", [$group->group_name])
+                        ->whereRaw("{$brandExpr} = ?", [$group->group_brand])
+                        ->when($withUnit, fn (Builder $query) => $query->whereRaw("{$unitExpr} = ?", [$group->group_unit]))
+                        ->where('category_id', $group->category_id)
+                        ->where('campus_id', $group->campus_id));
+                }
+            })
+            ->orderBy('location_id')->orderBy('id')
+            ->get()
+            ->groupBy(fn ($row) => $keyOf($row, false));
+
+        $groups->getCollection()->each(fn ($group) => $group->setRelation('units', $rows->get($keyOf($group, true), collect())));
+
+        return $groups;
     }
 
     public function viewResult(int $id): void

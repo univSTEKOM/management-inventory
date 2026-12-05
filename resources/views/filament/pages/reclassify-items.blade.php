@@ -36,91 +36,22 @@
                 </div>
             </div>
 
-            <div class="grid gap-6 md:grid-cols-2 lg:grid-cols-12 items-center">
-                {{-- Klasifikasi Asal --}}
-                <div class="lg:col-span-5 space-y-2">
-                    <label class="block text-sm font-semibold text-gray-700 dark:text-gray-300">
-                        Klasifikasi Asal <span class="text-danger-500">*</span>
-                    </label>
-                    <x-filament::input.wrapper>
-                        <x-slot name="prefix">
-                            <x-filament::icon icon="heroicon-m-arrow-up-tray" class="w-4 h-4 text-gray-400" />
-                        </x-slot>
-                        <x-filament::input.select wire:model.live="source">
-                            <option value="">Pilih Klasifikasi Asal</option>
-                            @foreach ($labels as $slug => $label)
-                                <option value="{{ $slug }}">{{ $label }}</option>
-                            @endforeach
-                        </x-filament::input.select>
-                    </x-filament::input.wrapper>
-                </div>
+            {{-- Arah reklasifikasi: Asal -> Tujuan --}}
+            <div class="grid gap-4 lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] lg:items-end">
+                <div>{{ $this->sourceForm }}</div>
 
-                {{-- Visual Arrow Divider --}}
-                <div class="hidden lg:flex lg:col-span-2 justify-center items-center pt-6">
-                    <div class="w-10 h-10 rounded-full bg-gray-100 dark:bg-white/5 border border-gray-200 dark:border-white/10 flex items-center justify-center text-gray-400 dark:text-gray-500 shadow-xs">
-                        <x-filament::icon icon="heroicon-m-arrow-right" class="w-5 h-5 text-primary-600 dark:text-primary-400" />
+                <div class="hidden lg:flex h-9 items-center justify-center">
+                    <div class="flex h-9 w-9 items-center justify-center rounded-full border border-gray-200 bg-gray-50 dark:border-white/10 dark:bg-white/5">
+                        <x-filament::icon icon="heroicon-m-arrow-right" class="h-4 w-4 text-primary-600 dark:text-primary-400" />
                     </div>
                 </div>
 
-                {{-- Klasifikasi Tujuan --}}
-                <div class="lg:col-span-5 space-y-2">
-                    <label class="block text-sm font-semibold text-gray-700 dark:text-gray-300">
-                        Klasifikasi Tujuan <span class="text-danger-500">*</span>
-                    </label>
-                    <x-filament::input.wrapper>
-                        <x-slot name="prefix">
-                            <x-filament::icon icon="heroicon-m-arrow-down-tray" class="w-4 h-4 text-gray-400" />
-                        </x-slot>
-                        <x-filament::input.select wire:model.live="destination">
-                            <option value="">Pilih Klasifikasi Tujuan</option>
-                            @foreach ($labels as $slug => $label)
-                                <option value="{{ $slug }}" @disabled($slug === $source)>{{ $label }}</option>
-                            @endforeach
-                        </x-filament::input.select>
-                    </x-filament::input.wrapper>
-                </div>
+                <div>{{ $this->destinationForm }}</div>
+            </div>
 
-                {{-- Ruangan Tujuan (jika ada konversi BHP) --}}
-                @if ($rows && ($supply || $destination === 'barang-habis-pakai'))
-                    <div class="lg:col-span-6 space-y-2">
-                        <label class="block text-sm font-semibold text-gray-700 dark:text-gray-300">
-                            Ruangan Tujuan Baru
-                        </label>
-                        <x-filament::input.wrapper>
-                            <x-slot name="prefix">
-                                <x-filament::icon icon="heroicon-m-map-pin" class="w-4 h-4 text-gray-400" />
-                            </x-slot>
-                            <x-filament::input.select wire:model.live="locationId">
-                                <option value="">Pertahankan ruangan asal masing-masing</option>
-                                @foreach ($locations as $location)
-                                    <option value="{{ $location->id }}">
-                                        {{ $location->campus?->name }} — {{ $location->name }}
-                                    </option>
-                                @endforeach
-                            </x-filament::input.select>
-                        </x-filament::input.wrapper>
-                        <p class="text-xs text-gray-500 dark:text-gray-400">
-                            Pilih ruangan jika barang akan dikonsolidasikan ke satu tempat penyimpanan baru.
-                        </p>
-                    </div>
-                @endif
-
-                {{-- Catatan / Alasan --}}
-                <div class="{{ $rows && ($supply || $destination === 'barang-habis-pakai') ? 'lg:col-span-6' : 'lg:col-span-12' }} space-y-2">
-                    <label class="block text-sm font-semibold text-gray-700 dark:text-gray-300">
-                        Alasan Reklasifikasi <span class="text-xs font-normal text-gray-400">(Opsional)</span>
-                    </label>
-                    <x-filament::input.wrapper>
-                        <x-slot name="prefix">
-                            <x-filament::icon icon="heroicon-m-document-text" class="w-4 h-4 text-gray-400" />
-                        </x-slot>
-                        <x-filament::input
-                            wire:model="reason"
-                            maxlength="5000"
-                            placeholder="Contoh: Koreksi pembukuan aset / reklasifikasi inventaris ke aset tetap"
-                        />
-                    </x-filament::input.wrapper>
-                </div>
+            {{-- Ruangan tujuan (khusus konversi BHP) & alasan --}}
+            <div class="border-t border-gray-100 pt-5 dark:border-white/5">
+                {{ $this->detailsForm }}
             </div>
 
             @if ($errors->any())
@@ -183,9 +114,18 @@
                     </div>
                 @endif
 
+                @if ($supply)
+                    <div class="p-3.5 rounded-xl bg-blue-50/70 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800/60 text-xs text-blue-700 dark:text-blue-300 flex items-start gap-2.5">
+                        <x-filament::icon icon="heroicon-m-information-circle" class="w-5 h-5 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5" />
+                        <p>
+                            Stok BHP direklasifikasi <strong>seluruh saldonya</strong>, tidak bisa sebagian. Setiap unit menjadi satu barang {{ $labels[$destination] ?? $destination }} dengan harga dari batch pembelian aslinya.
+                        </p>
+                    </div>
+                @endif
+
                 {{-- Action Bar: Select All / Deselect All --}}
                 @php
-                    $currentPageIds = $rows->pluck('id')->all();
+                    $currentPageIds = $rows->getCollection()->flatMap(fn ($group) => $group->units->pluck('id'))->all();
                 @endphp
                 <div class="flex items-center justify-between gap-3 text-xs border-b border-gray-100 dark:border-white/5 pb-2">
                     <div class="flex items-center gap-2.5">
@@ -195,7 +135,7 @@
                             class="font-semibold text-primary-600 hover:text-primary-700 dark:text-primary-400 hover:underline inline-flex items-center gap-1"
                         >
                             <x-filament::icon icon="heroicon-m-check" class="w-3.5 h-3.5" />
-                            <span>Pilih Semua di Halaman Ini ({{ count($currentPageIds) }})</span>
+                            <span>Pilih Semua di Halaman Ini ({{ count($currentPageIds) }} {{ $supply ? 'stok' : 'unit' }})</span>
                         </button>
                         <span class="text-gray-300 dark:text-gray-700">·</span>
                         <button
@@ -209,7 +149,7 @@
                     </div>
 
                     <span class="font-medium text-gray-500 dark:text-gray-400">
-                        Terpilih: <strong class="text-primary-600 dark:text-primary-400">{{ count($selected) }}</strong> dari {{ $rows->total() }} barang
+                        Terpilih: <strong class="text-primary-600 dark:text-primary-400">{{ count($selected) }}</strong> {{ $supply ? 'stok' : 'unit' }} · {{ $rows->total() }} jenis barang per gedung
                     </span>
                 </div>
 
@@ -220,102 +160,26 @@
                             <tr>
                                 <th scope="col" class="w-12 px-4 py-3 text-center">Pilih</th>
                                 <th scope="col" class="px-4 py-3">Barang & Spesifikasi</th>
-                                <th scope="col" class="px-4 py-3">Kode / No. Inventaris</th>
-                                <th scope="col" class="px-4 py-3">Lokasi Saat Ini</th>
-                                @if ($supply)
-                                    <th scope="col" class="px-4 py-3 w-44">Jumlah Reklasifikasi</th>
-                                @endif
+                                <th scope="col" class="px-4 py-3">{{ $supply ? 'Jumlah & Kode Stok' : 'Kode / No. Inventaris' }}</th>
+                                <th scope="col" class="px-4 py-3">Gedung / Ruangan</th>
                             </tr>
                         </thead>
 
-                        @if ($supply)
-                            {{-- Jika sumbernya BHP, tampilkan baris per saldo stok --}}
-                            <tbody class="divide-y divide-gray-200 dark:divide-white/5">
-                                @forelse ($rows as $row)
-                                    <tr
-                                        class="hover:bg-gray-50/80 dark:hover:bg-white/[0.02] transition {{ in_array((string)$row->id, array_map('strval', $selected), true) ? 'bg-primary-50/40 dark:bg-primary-950/20' : '' }}"
-                                        wire:key="item-{{ $source }}-{{ $row->id }}"
-                                    >
-                                        <td class="px-4 py-3.5 text-center">
-                                            <input
-                                                type="checkbox"
-                                                wire:model="selected"
-                                                value="{{ $row->id }}"
-                                                class="rounded border-gray-300 text-primary-600 focus:ring-primary-500 dark:border-gray-700 dark:bg-gray-800"
-                                            >
-                                        </td>
-                                        <td class="px-4 py-3.5">
-                                            <div class="space-y-1">
-                                                <div class="font-semibold text-gray-900 dark:text-white">
-                                                    {{ $row->name }}
-                                                </div>
-                                                <div class="flex items-center gap-1.5 flex-wrap text-xs">
-                                                    <span class="inline-flex items-center px-2 py-0.5 rounded font-medium bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300">
-                                                        {{ $row->brand ?: 'Tanpa Merk' }}
-                                                    </span>
-                                                    <span class="inline-flex items-center px-2 py-0.5 rounded font-medium bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300">
-                                                        {{ $row->category?->name ?? 'Tanpa Kategori' }}
-                                                    </span>
-                                                </div>
-                                            </div>
-                                        </td>
-                                        <td class="px-4 py-3.5 whitespace-nowrap">
-                                            <code class="px-2 py-1 rounded bg-gray-100 dark:bg-gray-800 text-gray-800 dark:text-gray-200 font-mono text-xs font-semibold">
-                                                {{ $row->master_barcode }}
-                                            </code>
-                                        </td>
-                                        <td class="px-4 py-3.5">
-                                            <div class="flex items-center gap-1.5 text-xs text-gray-600 dark:text-gray-400">
-                                                <x-filament::icon icon="heroicon-m-map-pin" class="w-3.5 h-3.5 text-gray-400 shrink-0" />
-                                                <span>
-                                                    {{ $row->location?->campus?->name ?? '—' }} / <strong class="text-gray-800 dark:text-gray-200">{{ $row->location?->name ?: '—' }}</strong>
-                                                </span>
-                                            </div>
-                                        </td>
-                                        <td class="px-4 py-3.5">
-                                            <div class="space-y-1">
-                                                <x-filament::input.wrapper>
-                                                    <x-filament::input
-                                                        type="number"
-                                                        min="1"
-                                                        :max="$row->quantity"
-                                                        wire:model="quantities.{{ $row->id }}"
-                                                        placeholder="1"
-                                                    />
-                                                </x-filament::input.wrapper>
-                                                <span class="text-[11px] text-gray-500 dark:text-gray-400 block">
-                                                    Tersedia: {{ $row->quantity }} {{ $row->unit }}
-                                                </span>
-                                            </div>
-                                        </td>
-                                    </tr>
-                                @empty
-                                    <tr>
-                                        <td colspan="5" class="px-4 py-8 text-center text-gray-500 dark:text-gray-400">
-                                            <div class="flex flex-col items-center justify-center space-y-2">
-                                                <x-filament::icon icon="heroicon-o-archive-box-x-mark" class="w-8 h-8 text-gray-400" />
-                                                <p class="text-sm font-medium">Tidak ada barang BHP yang memenuhi syarat.</p>
-                                            </div>
-                                        </td>
-                                    </tr>
-                                @endforelse
-                            </tbody>
-                        @else
-                            {{-- Jika sumbernya Inventaris/Aset: KONSOLIDASI & GABUNG BARANG YANG IDENTIK --}}
-                            @php
-                                $groupedRows = $rows->getCollection()->groupBy(function ($asset) {
-                                    return mb_strtolower(trim($asset->name)) . '|' . mb_strtolower(trim((string)$asset->brand)) . '|' . $asset->category_id . '|' . $asset->location_id;
-                                });
-                            @endphp
-
-                            @forelse ($groupedRows as $groupKey => $groupItems)
+                            {{-- Satu grup = seluruh barang sejenis dalam satu GEDUNG (Aset/Inventaris per unit, BHP per stok ruangan dengan seluruh saldonya) --}}
+                            @forelse ($rows as $group)
                                 @php
+                                    $groupItems = $group->units;
+                                    $groupKey = md5(\App\Services\ItemReclassificationService::groupKey($group->group_name, $group->group_brand, $group->category_id, $group->campus_id, $supply ? $group->group_unit : null));
                                     $firstItem = $groupItems->first();
+                                    $unitsByRoom = $groupItems->groupBy(fn ($item) => $item->location?->name ?: '—');
+                                    $roomAmount = fn ($items) => $supply ? $items->sum('quantity') . ' ' . ($firstItem?->unit ?: 'unit') : $items->count();
+                                    $itemCode = fn ($item) => $supply ? $item->master_barcode : ($item->inventory_number ?: $item->barcode);
                                     $groupItemIds = $groupItems->pluck('id')->map(fn($id) => (string)$id)->all();
                                     $selectedCountInGroup = count(array_intersect($groupItemIds, array_map('strval', $selected)));
                                     $isAllSelected = $selectedCountInGroup === count($groupItemIds) && count($groupItemIds) > 0;
                                     $isPartiallySelected = $selectedCountInGroup > 0 && !$isAllSelected;
                                 @endphp
+                                @continue(! $firstItem)
                                 <tbody
                                     class="divide-y divide-gray-200 dark:divide-white/5 border-b border-gray-200 dark:border-white/10"
                                     x-data="{ open: false }"
@@ -336,7 +200,11 @@
                                                     <span class="font-bold text-gray-900 dark:text-white text-sm">
                                                         {{ $firstItem->name }}
                                                     </span>
-                                                    @if ($groupItems->count() > 1)
+                                                    @if ($supply)
+                                                        <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-black bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-200 border border-emerald-300 dark:border-emerald-700">
+                                                            {{ $roomAmount($groupItems) }}
+                                                        </span>
+                                                    @elseif ($groupItems->count() > 1)
                                                         <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-black bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-200 border border-emerald-300 dark:border-emerald-700">
                                                             {{ $groupItems->count() }} Unit
                                                         </span>
@@ -351,7 +219,7 @@
                                                     </span>
                                                     @if ($isPartiallySelected)
                                                         <span class="text-amber-600 dark:text-amber-400 font-medium">
-                                                            ({{ $selectedCountInGroup }}/{{ $groupItems->count() }} unit dipilih)
+                                                            ({{ $selectedCountInGroup }}/{{ $groupItems->count() }} {{ $supply ? 'stok ruangan' : 'unit' }} dipilih)
                                                         </span>
                                                     @endif
                                                 </div>
@@ -360,7 +228,7 @@
                                         <td class="px-4 py-3.5">
                                             @if ($groupItems->count() === 1)
                                                 <code class="px-2 py-1 rounded bg-gray-100 dark:bg-gray-800 text-gray-800 dark:text-gray-200 font-mono text-xs font-semibold">
-                                                    {{ $firstItem->inventory_number ?: $firstItem->barcode }}
+                                                    {{ $itemCode($firstItem) }}
                                                 </code>
                                             @else
                                                 <div class="space-y-1">
@@ -369,18 +237,24 @@
                                                         @click="open = !open"
                                                         class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-gray-100 hover:bg-gray-200 dark:bg-white/5 dark:hover:bg-white/10 text-gray-700 dark:text-gray-300 transition"
                                                     >
-                                                        <span x-text="open ? 'Sembunyikan Rincian No. Inv' : 'Lihat ' + {{ $groupItems->count() }} + ' No. Inventaris'"></span>
+                                                        <span x-text="open ? 'Sembunyikan Rincian' : @js($supply ? 'Lihat ' . $groupItems->count() . ' Stok Ruangan' : 'Lihat ' . $groupItems->count() . ' No. Inventaris')"></span>
                                                         <x-filament::icon icon="heroicon-m-chevron-down" class="w-3.5 h-3.5 transition" ::class="open ? 'rotate-180' : ''" />
                                                     </button>
                                                 </div>
                                             @endif
                                         </td>
                                         <td class="px-4 py-3.5">
-                                            <div class="flex items-center gap-1.5 text-xs text-gray-600 dark:text-gray-400">
-                                                <x-filament::icon icon="heroicon-m-map-pin" class="w-3.5 h-3.5 text-gray-400 shrink-0" />
-                                                <span>
-                                                    {{ $firstItem->location?->campus?->name ?? '—' }} / <strong class="text-gray-800 dark:text-gray-200">{{ $firstItem->location?->name ?: '—' }}</strong>
-                                                </span>
+                                            <div class="space-y-1 text-xs text-gray-600 dark:text-gray-400">
+                                                <div class="flex items-center gap-1.5">
+                                                    <x-filament::icon icon="heroicon-m-building-office-2" class="w-3.5 h-3.5 text-gray-400 shrink-0" />
+                                                    <strong class="text-gray-800 dark:text-gray-200">{{ $firstItem->campus?->name ?? '—' }}</strong>
+                                                </div>
+                                                <div class="flex items-start gap-1.5">
+                                                    <x-filament::icon icon="heroicon-m-map-pin" class="w-3.5 h-3.5 text-gray-400 shrink-0 mt-0.5" />
+                                                    <span>
+                                                        {{ $unitsByRoom->map(fn ($items, $room) => $room . ' (' . $roomAmount($items) . ')')->implode(', ') }}
+                                                    </span>
+                                                </div>
                                             </div>
                                         </td>
                                     </tr>
@@ -392,10 +266,13 @@
                                             <td colspan="3" class="px-4 py-3">
                                                 <div class="space-y-2">
                                                     <p class="text-[11px] font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">
-                                                        Daftar Nomor Inventaris Fisik (Centang untuk memilih per unit):
+                                                        {{ $supply ? 'Stok per ruangan (seluruh saldo ikut direklasifikasi):' : 'Daftar Nomor Inventaris Fisik (Centang untuk memilih per unit):' }}
                                                     </p>
+                                                    @foreach ($unitsByRoom as $room => $roomItems)
+                                                    <div class="space-y-1">
+                                                    <p class="text-[11px] font-semibold text-gray-600 dark:text-gray-300">{{ $room }} ({{ $roomAmount($roomItems) }})</p>
                                                     <div class="flex flex-wrap gap-2">
-                                                        @foreach ($groupItems as $item)
+                                                        @foreach ($roomItems as $item)
                                                             <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-xs font-mono cursor-pointer transition {{ in_array((string)$item->id, array_map('strval', $selected), true) ? 'bg-primary-50 border-primary-300 text-primary-800 dark:bg-primary-950/60 dark:border-primary-700 dark:text-primary-300' : 'bg-white border-gray-200 text-gray-600 dark:bg-gray-800 dark:border-gray-700 dark:text-gray-400' }}">
                                                                 <input
                                                                     type="checkbox"
@@ -403,10 +280,12 @@
                                                                     value="{{ $item->id }}"
                                                                     class="rounded text-primary-600 border-gray-300 focus:ring-primary-500 text-xs w-3.5 h-3.5"
                                                                 >
-                                                                <span>{{ $item->inventory_number ?: $item->barcode }}</span>
+                                                                <span>{{ $itemCode($item) }}@if ($supply) · {{ $item->quantity }} {{ $item->unit ?: 'unit' }}@endif</span>
                                                             </label>
                                                         @endforeach
                                                     </div>
+                                                    </div>
+                                                    @endforeach
                                                 </div>
                                             </td>
                                         </tr>
@@ -424,7 +303,6 @@
                                     </tr>
                                 </tbody>
                             @endforelse
-                        @endif
                     </table>
                 </div>
 
@@ -436,7 +314,7 @@
 
                     <div class="flex items-center gap-3 self-end sm:self-auto">
                         <span class="text-xs font-medium text-gray-600 dark:text-gray-400">
-                            <strong>{{ count($selected) }}</strong> barang dipilih
+                            <strong>{{ count($selected) }}</strong> {{ $supply ? 'stok' : 'unit' }} dipilih
                         </span>
                         <x-filament::button
                             wire:click="showPreview"
@@ -498,6 +376,39 @@
                         <ul class="list-disc list-inside text-xs text-danger-600 dark:text-danger-400 space-y-1 pl-4">
                             @foreach ($preview['errors'] as $message)
                                 <li>{{ $message }}</li>
+                            @endforeach
+                        </ul>
+                    </div>
+                @endif
+
+                {{-- Peringatan: unit sejenis di gedung yang sama tidak ikut direklasifikasi --}}
+                @if ($leftovers !== [])
+                    <div class="p-4 rounded-xl bg-warning-50 dark:bg-warning-950/40 border border-warning-200 dark:border-warning-800 space-y-2">
+                        <div class="flex items-center gap-2 font-bold text-warning-700 dark:text-warning-300 text-sm">
+                            <x-filament::icon icon="heroicon-m-exclamation-triangle" class="w-5 h-5 text-warning-600 dark:text-warning-400" />
+                            <span>Sebagian unit sejenis di gedung yang sama tidak ikut direklasifikasi</span>
+                        </div>
+                        <p class="text-xs text-warning-700 dark:text-warning-300">
+                            Setelah proses ini, barang berikut akan memiliki klasifikasi campuran dalam satu gedung. Proses tetap bisa dilanjutkan.
+                        </p>
+                        <ul class="list-disc list-inside text-xs text-warning-700 dark:text-warning-300 space-y-1 pl-4">
+                            @foreach ($leftovers as $left)
+                                @php
+                                    $reasons = collect($left['blocked'])->map(fn ($qty, $status) => "$qty unit berstatus $status");
+                                    if ($left['open_mutation'] > 0) {
+                                        $reasons->push($left['open_mutation'] . ($left['unselected_quantity'] !== null ? ' stok ruangan' : ' unit') . ' masih dalam mutasi');
+                                    }
+                                    if ($left['unselected'] > 0) {
+                                        $reasons->push($left['unselected_quantity'] !== null
+                                            ? $left['unselected'] . ' stok ruangan tidak dicentang (' . $left['unselected_quantity'] . ' ' . ($left['unit'] ?: 'unit') . ')'
+                                            : $left['unselected'] . ' unit tidak dicentang');
+                                    }
+                                @endphp
+                                <li>
+                                    <strong>{{ $left['name'] }}</strong>
+                                    ({{ $left['brand'] ?: 'Tanpa Merk' }} · {{ $left['category'] ?? 'Tanpa Kategori' }}) di {{ $left['campus'] ?? '—' }}:
+                                    {{ $left['selected'] }} {{ $left['unselected_quantity'] !== null ? 'stok ruangan' : 'unit' }} dipilih, tertinggal {{ $reasons->implode(', ') }}.
+                                </li>
                             @endforeach
                         </ul>
                     </div>

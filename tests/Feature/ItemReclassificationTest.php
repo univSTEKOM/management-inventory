@@ -7,6 +7,7 @@ use App\Models\Asset;
 use App\Models\Category;
 use App\Models\Classification;
 use App\Models\InventoryBalance;
+use App\Models\ItemReclassification;
 use App\Models\Location;
 use App\Models\Permission;
 use App\Models\Purchase;
@@ -17,8 +18,8 @@ use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
-use Livewire\Livewire;
 use Illuminate\Validation\ValidationException;
+use Livewire\Livewire;
 use Tests\TestCase;
 
 class ItemReclassificationTest extends TestCase
@@ -98,9 +99,11 @@ class ItemReclassificationTest extends TestCase
         $this->assertSoftDeleted($first);
         $this->assertFalse(Asset::withTrashed()->findOrFail($first->id)->restore());
 
-        $out = $this->convert('barang-habis-pakai', 'inventaris', [$balance->id => 1]);
-        $this->assertEquals(1, $balance->fresh()->quantity);
-        $this->assertEquals(25000, Asset::findOrFail($out->lines()->sole()->destination_id)->purchaseItem->unit_price);
+        // BHP selalu direklasifikasi seluruh saldonya; harga tiap unit mengikuti batch asal (FIFO).
+        $out = $this->convert('barang-habis-pakai', 'inventaris', [$balance->id]);
+        $this->assertEquals(0, $balance->fresh()->quantity);
+        $this->assertEquals([25000, 45000], Asset::whereIn('id', $out->lines()->orderBy('id')->pluck('destination_id'))
+            ->orderBy('id')->get()->map(fn (Asset $asset) => (float) $asset->purchaseItem->unit_price)->all());
     }
 
     public function test_consolidation_can_keep_each_source_location(): void
@@ -127,7 +130,7 @@ class ItemReclassificationTest extends TestCase
         $balance = InventoryBalance::sole();
 
         try {
-            $this->convert('barang-habis-pakai', 'aset', [$balance->id => 2]);
+            $this->convert('barang-habis-pakai', 'aset', [$balance->id]);
             $this->fail('Batch di bawah ambang seharusnya ditolak.');
         } catch (ValidationException $exception) {
             $this->assertStringContainsString('batch pembelian', $exception->getMessage());
@@ -137,11 +140,19 @@ class ItemReclassificationTest extends TestCase
         $this->assertEquals(2, $balance->fresh()->quantity);
         $this->assertEquals(2, $balance->units()->where('status', 'available')->count());
 
-        $log = $this->convert('barang-habis-pakai', 'aset', [$balance->id => 1]);
+    }
+
+    public function test_whole_bhp_balance_converts_to_capitalized_assets(): void
+    {
+        $large = $this->asset('aset', 1000000, $this->room);
+        $this->convert('aset', 'barang-habis-pakai', [$large->id], ['destination_location_id' => $this->room->id]);
+        $balance = InventoryBalance::sole();
+
+        $log = $this->convert('barang-habis-pakai', 'aset', [$balance->id]);
         $asset = Asset::findOrFail($log->lines()->sole()->destination_id);
         $this->assertEquals(1000000, $asset->purchaseItem->unit_price);
         $this->assertTrue($asset->purchaseItem->is_capitalized);
-        $this->assertEquals(1, $balance->fresh()->quantity);
+        $this->assertEquals(0, $balance->fresh()->quantity);
     }
 
     public function test_unlinked_category_and_stale_preview_are_rejected(): void
@@ -192,17 +203,137 @@ class ItemReclassificationTest extends TestCase
         $this->assertEquals($this->classes['aset']->id, $asset->fresh()->classification_id);
     }
 
-    public function test_overselling_and_untracked_stock_are_rejected(): void
+    public function test_destination_room_field_only_shows_for_supply_conversion(): void
+    {
+        $this->withoutVite();
+
+        Livewire::test(ReclassifyItems::class)
+            ->assertSee('Klasifikasi Asal')
+            ->assertSee('Klasifikasi Tujuan')
+            ->assertSee('Alasan Reklasifikasi')
+            ->assertDontSee('Ruangan Tujuan Baru')
+            ->set('source', 'inventaris')
+            ->set('destination', 'barang-habis-pakai')
+            ->assertSee('Ruangan Tujuan Baru')
+            ->set('destination', 'aset')
+            ->assertDontSee('Ruangan Tujuan Baru');
+    }
+
+    public function test_page_groups_identical_items_per_building_across_rooms(): void
+    {
+        $this->withoutVite();
+        $sameBuildingRoom = Location::factory()->create(['campus_id' => $this->room->campus_id]);
+        $otherBuildingRoom = Location::factory()->create();
+        $a = $this->asset('inventaris', null, $this->room);
+        $b = $this->asset('inventaris', null, $sameBuildingRoom);
+        $c = $this->asset('inventaris', null, $otherBuildingRoom);
+        $a->update(['status' => 'stock']);
+        $b->update(['status' => 'active']);
+        $c->update(['status' => 'stock']);
+
+        $component = Livewire::test(ReclassifyItems::class)
+            ->set('source', 'inventaris')
+            ->set('destination', 'aset');
+
+        $groups = $component->viewData('rows');
+        $this->assertSame(2, $groups->total());
+        $units = $groups->getCollection()->map(fn ($group) => $group->units->pluck('id')->sort()->values()->all());
+        $this->assertContains([$a->id, $b->id], $units->all());
+        $this->assertContains([$c->id], $units->all());
+
+        // Pencarian barcode satu unit tetap menampilkan seluruh unit sejenis di gedungnya.
+        $component->set('search', $b->barcode);
+        $groups = $component->viewData('rows');
+        $this->assertSame(1, $groups->total());
+        $this->assertEqualsCanonicalizing([$a->id, $b->id], $groups->first()->units->pluck('id')->all());
+    }
+
+    public function test_page_groups_bhp_stock_per_building_and_converts_whole_balance(): void
+    {
+        $this->withoutVite();
+        $sameBuildingRoom = Location::factory()->create(['campus_id' => $this->room->campus_id]);
+        $first = $this->asset('inventaris', 25000, $this->room);
+        $second = $this->asset('inventaris', 45000, $sameBuildingRoom);
+        $third = $this->asset('inventaris', 30000, $sameBuildingRoom);
+        $this->convert('inventaris', 'barang-habis-pakai', [$first->id, $second->id, $third->id]);
+        $this->assertSame(2, InventoryBalance::count());
+
+        $component = Livewire::test(ReclassifyItems::class)
+            ->set('source', 'barang-habis-pakai')
+            ->set('destination', 'inventaris')
+            ->assertDontSee('Jumlah Reklasifikasi');
+
+        $groups = $component->viewData('rows');
+        $this->assertSame(1, $groups->total());
+        $this->assertEquals(3, $groups->first()->total_quantity);
+        $this->assertEqualsCanonicalizing(InventoryBalance::pluck('id')->all(), $groups->first()->units->pluck('id')->all());
+
+        $roomBalance = InventoryBalance::where('location_id', $this->room->id)->sole();
+        $component->set('selected', [(string) $roomBalance->id])
+            ->call('showPreview')
+            ->assertSet('preview.total_quantity', 1)
+            ->assertCount('leftovers', 1)
+            ->assertSee('1 stok ruangan tidak dicentang (2 Pcs)');
+
+        $component->call('toggleGroup', $groups->first()->units->pluck('id')->all())
+            ->call('showPreview')
+            ->assertSet('preview.total_quantity', 3)
+            ->assertSet('leftovers', [])
+            ->call('confirm')
+            ->assertHasNoErrors();
+
+        $this->assertSame(0, (int) InventoryBalance::sum('quantity'));
+    }
+
+    public function test_preview_warns_about_identical_units_left_in_same_building(): void
+    {
+        $this->withoutVite();
+        $sameBuildingRoom = Location::factory()->create(['campus_id' => $this->room->campus_id]);
+        $chosen = $this->asset('inventaris', null, $this->room);
+        $unchecked = $this->asset('inventaris', null, $sameBuildingRoom);
+        $borrowed = $this->asset('inventaris', null, $sameBuildingRoom);
+        $disposed = $this->asset('inventaris', null, $this->room);
+        $otherBuilding = $this->asset('inventaris', null, Location::factory()->create());
+        $chosen->update(['status' => 'stock']);
+        $unchecked->update(['status' => 'stock']);
+        $borrowed->update(['status' => 'borrowed']);
+        $disposed->update(['status' => 'disposed']);
+        $otherBuilding->update(['status' => 'stock']);
+
+        $leftovers = $this->service->leftoverUnits('inventaris', [$chosen->id]);
+        $this->assertCount(1, $leftovers);
+        $this->assertSame(1, $leftovers[0]['selected']);
+        $this->assertSame(1, $leftovers[0]['unselected']);
+        $this->assertSame(['Dipinjam' => 1], $leftovers[0]['blocked']);
+
+        $this->assertSame([], $this->service->leftoverUnits('inventaris', [$chosen->id, $unchecked->id, $borrowed->id]));
+
+        Livewire::test(ReclassifyItems::class)
+            ->set('source', 'inventaris')
+            ->set('destination', 'aset')
+            ->set('selected', [(string) $chosen->id])
+            ->call('showPreview')
+            ->assertCount('leftovers', 1)
+            ->assertSee('tidak ikut direklasifikasi')
+            ->call('confirm')
+            ->assertSet('leftovers', []);
+
+        $this->assertEquals($this->classes['aset']->id, $chosen->fresh()->classification_id);
+    }
+
+    public function test_empty_and_untracked_stock_are_rejected(): void
     {
         $asset = $this->asset('inventaris', 25000, $this->room);
         $this->convert('inventaris', 'barang-habis-pakai', [$asset->id], ['destination_location_id' => $this->room->id]);
         $balance = InventoryBalance::sole();
-        $preview = $this->service->preview('barang-habis-pakai', 'inventaris', [$balance->id => 2]);
-        $this->assertStringContainsString('melebihi stok', $preview['errors'][0]);
+        $balance->update(['quantity' => 0]);
+        $preview = $this->service->preview('barang-habis-pakai', 'inventaris', [$balance->id]);
+        $this->assertStringContainsString('stok kosong', $preview['errors'][0]);
 
+        $balance->update(['quantity' => 1]);
         $balance->units()->update(['status' => 'used']);
         $this->expectException(ValidationException::class);
-        $this->convert('barang-habis-pakai', 'inventaris', [$balance->id => 1]);
+        $this->convert('barang-habis-pakai', 'inventaris', [$balance->id]);
     }
 
     public function test_failure_during_conversion_rolls_back_stock_assets_batches_and_audit(): void
@@ -257,7 +388,7 @@ class ItemReclassificationTest extends TestCase
         $this->assertSame(['Pcs', 'Box'], $balance->purchaseItems()->orderBy('id')->pluck('unit')->all());
     }
 
-    private function convert(string $source, string $destination, array $selection, array $options = []): \App\Models\ItemReclassification
+    private function convert(string $source, string $destination, array $selection, array $options = []): ItemReclassification
     {
         return $this->service->execute($this->operator, $source, $destination, $selection, $options, (string) Str::uuid());
     }

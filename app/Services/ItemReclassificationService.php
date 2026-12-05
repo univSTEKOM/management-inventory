@@ -11,6 +11,7 @@ use App\Models\InventoryBalanceUnit;
 use App\Models\ItemReclassification;
 use App\Models\ItemReclassificationLine;
 use App\Models\Location;
+use App\Models\MutationItem;
 use App\Models\Purchase;
 use App\Models\PurchaseItem;
 use App\Models\User;
@@ -29,8 +30,9 @@ use Illuminate\Validation\ValidationException;
  *   masuk ke ruangan asal atau satu ruangan tujuan pilihan; tiap batch pembelian asal dibawa sebagai
  *   `purchase_items` baru dengan harga aslinya (tidak pernah dirata-rata).
  *   Aset asal berstatus `reclassified` lalu di-soft-delete.
- * - BHP -> Aset/Inventaris : unit tersedia dialokasikan FIFO berdasarkan batch
- *   pembelian (tanggal pembelian, lalu id), tiap unit menjadi satu baris `assets`.
+ * - BHP -> Aset/Inventaris : seluruh saldo stok terpilih direklasifikasi (tidak bisa sebagian);
+ *   unit diurutkan FIFO berdasarkan batch pembelian (tanggal pembelian, lalu id),
+ *   tiap unit menjadi satu baris `assets`.
  *
  * Aturan yang ditegakkan:
  * - Ambang kapitalisasi (Aset >= Rp1.000.000, Inventaris < Rp1.000.000) berlaku
@@ -117,7 +119,7 @@ class ItemReclassificationService
     /**
      * Pratinjau tanpa menulis data apa pun.
      *
-     * @param  list<int>|array<int,int>  $selection  daftar id aset, atau [id stok BHP => jumlah]
+     * @param  list<int>  $selection  daftar id aset, atau daftar id stok BHP (selalu seluruh saldonya)
      * @param  array{destination_campus_id?:?int,destination_location_id?:?int,reason?:?string}  $options
      */
     public function preview(string $source, string $destination, array $selection, array $options = []): array
@@ -129,7 +131,7 @@ class ItemReclassificationService
     }
 
     /**
-     * @param  list<int>|array<int,int>  $selection
+     * @param  list<int>  $selection
      * @param  array{destination_campus_id?:?int,destination_location_id?:?int,reason?:?string}  $options
      */
     public function execute(User $user, string $source, string $destination, array $selection, array $options, string $token, ?string $fingerprint = null): ItemReclassification
@@ -182,6 +184,165 @@ class ItemReclassificationService
         }
     }
 
+    /**
+     * Status akhir yang tidak perlu diperingatkan: barang sudah keluar dari pembukuan.
+     */
+    public const TERMINAL_STATUSES = ['sold', 'disposed', self::REMOVED_STATUS];
+
+    public const STATUS_LABELS = [
+        'stock' => 'Tersedia',
+        'active' => 'Aktif',
+        'borrowed' => 'Dipinjam',
+        'maintenance' => 'Dalam Perbaikan',
+        'lost' => 'Hilang',
+        'baru_dilaporkan' => 'Baru Dilaporkan',
+        'menunggu_pengecekan' => 'Menunggu Pengecekan',
+    ];
+
+    /**
+     * Unit sejenis (nama, merk, kategori) di gedung yang sama dengan barang terpilih,
+     * berklasifikasi sumber, tetapi tidak ikut direklasifikasi. Dipakai sebagai peringatan
+     * agar satu gedung tidak berakhir dengan klasifikasi campur. Sengaja di luar `plan()`
+     * supaya fingerprint pratinjau tidak bergantung pada unit yang tidak dipilih.
+     *
+     * @param  list<int|string>  $assetIds  id aset, atau id stok BHP bila sumbernya BHP
+     * @return list<array{name:string,brand:?string,category:?string,campus:?string,selected:int,unselected:int,open_mutation:int,blocked:array<string,int>,unselected_quantity:?int,unit:?string}>
+     */
+    public function leftoverUnits(string $source, array $assetIds): array
+    {
+        $ids = collect($assetIds)->map(fn ($id) => (int) $id)->filter()->unique()->values();
+        if ($ids->isEmpty()) {
+            return [];
+        }
+
+        if ($source === self::SLUG_SUPPLY) {
+            return $this->leftoverBalances($ids);
+        }
+
+        $selected = Asset::query()->with(['category', 'campus'])->whereIn('id', $ids)->get();
+        $groups = $selected->groupBy(fn (Asset $asset) => self::groupKey($asset->name, $asset->brand, $asset->category_id, $asset->campus_id));
+
+        $warnings = [];
+
+        foreach ($groups as $units) {
+            $first = $units->first();
+            $others = Asset::query()
+                ->whereHas('classification', fn ($query) => $query->where('slug', $source))
+                ->whereNotIn('status', self::TERMINAL_STATUSES)
+                ->whereNotIn('id', $ids)
+                ->whereRaw('LOWER(TRIM(name)) = ?', [self::normalize($first->name)])
+                ->whereRaw("LOWER(TRIM(COALESCE(brand, ''))) = ?", [self::normalize($first->brand)])
+                ->where('category_id', $first->category_id)
+                ->where('campus_id', $first->campus_id)
+                ->get(['id', 'status']);
+
+            if ($others->isEmpty()) {
+                continue;
+            }
+
+            $blocked = [];
+            $openMutation = 0;
+            $unselected = 0;
+
+            foreach ($others as $other) {
+                if (! in_array($other->status, MutationValidationService::ELIGIBLE_STATUSES, true)) {
+                    $label = self::STATUS_LABELS[$other->status] ?? $other->status;
+                    $blocked[$label] = ($blocked[$label] ?? 0) + 1;
+                } elseif ($this->hasOpenMutation('asset_id', $other->id)) {
+                    $openMutation++;
+                } else {
+                    $unselected++;
+                }
+            }
+
+            $warnings[] = [
+                'name' => trim((string) $first->name),
+                'brand' => filled(trim((string) $first->brand)) ? trim((string) $first->brand) : null,
+                'category' => $first->category?->name,
+                'campus' => $first->campus?->name,
+                'selected' => $units->count(),
+                'unselected' => $unselected,
+                'open_mutation' => $openMutation,
+                'blocked' => $blocked,
+                'unselected_quantity' => null,
+                'unit' => null,
+            ];
+        }
+
+        return $warnings;
+    }
+
+    /**
+     * Versi stok BHP dari `leftoverUnits()`: stok sejenis (nama, merk, kategori, satuan)
+     * di ruangan lain dalam gedung yang sama yang tidak ikut dipilih.
+     */
+    private function leftoverBalances(Collection $ids): array
+    {
+        $selected = InventoryBalance::query()->with(['category', 'campus'])->whereIn('id', $ids)->get();
+        $groups = $selected->groupBy(fn (InventoryBalance $balance) => self::groupKey($balance->name, $balance->brand, $balance->category_id, $balance->campus_id, $balance->unit));
+
+        $warnings = [];
+
+        foreach ($groups as $balances) {
+            $first = $balances->first();
+            $others = InventoryBalance::query()
+                ->where('quantity', '>', 0)
+                ->whereNotIn('id', $ids)
+                ->whereRaw('LOWER(TRIM(name)) = ?', [self::normalize($first->name)])
+                ->whereRaw("LOWER(TRIM(COALESCE(brand, ''))) = ?", [self::normalize($first->brand)])
+                ->whereRaw("LOWER(TRIM(COALESCE(unit, ''))) = ?", [self::normalize($first->unit)])
+                ->where('category_id', $first->category_id)
+                ->where('campus_id', $first->campus_id)
+                ->get(['id', 'quantity']);
+
+            if ($others->isEmpty()) {
+                continue;
+            }
+
+            $openMutation = 0;
+            $unselected = 0;
+            $unselectedQuantity = 0;
+
+            foreach ($others as $other) {
+                if ($this->hasOpenMutation('inventory_balance_id', $other->id)) {
+                    $openMutation++;
+                } else {
+                    $unselected++;
+                    $unselectedQuantity += (int) $other->quantity;
+                }
+            }
+
+            $warnings[] = [
+                'name' => trim((string) $first->name),
+                'brand' => filled(trim((string) $first->brand)) ? trim((string) $first->brand) : null,
+                'category' => $first->category?->name,
+                'campus' => $first->campus?->name,
+                'selected' => $balances->count(),
+                'unselected' => $unselected,
+                'open_mutation' => $openMutation,
+                'blocked' => [],
+                'unselected_quantity' => $unselectedQuantity,
+                'unit' => $first->unit,
+            ];
+        }
+
+        return $warnings;
+    }
+
+    /**
+     * Kunci pengelompokan barang sejenis per gedung; harus sejalan dengan ekspresi SQL
+     * LOWER(TRIM(...)) yang dipakai halaman reklasifikasi.
+     */
+    public static function groupKey(?string $name, ?string $brand, ?int $categoryId, ?int $campusId, ?string $unit = null): string
+    {
+        return json_encode([self::normalize($name), self::normalize($brand), $categoryId, $campusId, self::normalize($unit)], JSON_THROW_ON_ERROR);
+    }
+
+    public static function normalize(?string $value): string
+    {
+        return mb_strtolower(trim((string) $value, ' '));
+    }
+
     public static function fingerprint(array $plan): string
     {
         unset($plan['models']);
@@ -231,18 +392,15 @@ class ItemReclassificationService
         ];
 
         if ($type === ItemReclassification::TYPE_FROM_SUPPLY) {
-            $balances = [];
-            foreach ($selection as $balanceId => $quantity) {
-                $balances[(int) $balanceId] = $quantity;
-            }
-            ksort($balances);
+            // Stok BHP selalu direklasifikasi utuh: seluruh saldo tiap stok terpilih.
+            $balanceIds = collect($selection)->map(fn ($id) => (int) $id)->filter(fn ($id) => $id > 0)->unique()->sort()->values();
 
-            if ($balances === []) {
+            if ($balanceIds->isEmpty()) {
                 $errors[] = 'Pilih minimal satu stok BHP.';
-            } elseif (count($balances) > self::MAX_ITEMS) {
+            } elseif ($balanceIds->count() > self::MAX_ITEMS) {
                 $errors[] = 'Maksimal '.self::MAX_ITEMS.' stok BHP per transaksi.';
             } else {
-                $this->planFromSupply($plan, $balances, $destinationClassification, $destinationLocation, $lock, $errors);
+                $this->planFromSupply($plan, $balanceIds, $destinationClassification, $destinationLocation, $lock, $errors);
             }
         } else {
             $ids = collect($selection)->map(fn ($id) => (int) $id)->filter(fn ($id) => $id > 0)->unique()->sort()->values();
@@ -450,11 +608,11 @@ class ItemReclassificationService
         }, $groups));
     }
 
-    private function planFromSupply(array &$plan, array $requested, Classification $destination, ?Location $destinationLocation, bool $lock, array &$errors): void
+    private function planFromSupply(array &$plan, Collection $balanceIds, Classification $destination, ?Location $destinationLocation, bool $lock, array &$errors): void
     {
         $query = InventoryBalance::query()
             ->with(['category', 'campus', 'location'])
-            ->whereIn('id', array_keys($requested))
+            ->whereIn('id', $balanceIds)
             ->orderBy('id');
 
         if ($lock) {
@@ -463,7 +621,7 @@ class ItemReclassificationService
 
         $balances = $query->get()->keyBy('id');
 
-        foreach ($requested as $balanceId => $quantity) {
+        foreach ($balanceIds as $balanceId) {
             $balance = $balances->get($balanceId);
 
             if (! $balance) {
@@ -473,16 +631,10 @@ class ItemReclassificationService
             }
 
             $label = $this->balanceLabel($balance);
+            $quantity = (int) $balance->quantity;
 
-            if (! is_numeric($quantity) || (int) $quantity != $quantity || (int) $quantity < 1) {
-                $errors[] = "{$label}: jumlah konversi harus bilangan bulat >= 1.";
-
-                continue;
-            }
-            $quantity = (int) $quantity;
-
-            if ($quantity > (int) $balance->quantity) {
-                $errors[] = "{$label}: jumlah konversi {$quantity} melebihi stok tersedia {$balance->quantity}.";
+            if ($quantity < 1) {
+                $errors[] = "{$label}: stok kosong, tidak ada yang dapat direklasifikasi.";
 
                 continue;
             }
@@ -968,7 +1120,7 @@ class ItemReclassificationService
 
     private function hasOpenMutation(string $column, int $id): bool
     {
-        return \App\Models\MutationItem::where($column, $id)
+        return MutationItem::where($column, $id)
             ->whereHas('mutation', fn ($query) => $query->whereIn('status', ['pending', 'approved']))
             ->exists();
     }
