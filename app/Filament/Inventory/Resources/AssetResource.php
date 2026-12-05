@@ -168,8 +168,7 @@ class AssetResource extends Resource
                                 $set('category_id', null);
                                 $set('brand', null);
                             })
-                            ->disabled(fn ($record) => $record !== null && $record->classification_id !== null)
-                            ->native(false),
+                            ->disabled(fn ($record) => $record !== null && $record->classification_id !== null),
                     ]),
 
                 Section::make('Identitas Barang')

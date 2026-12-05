@@ -71,8 +71,8 @@ return [
             'report'     => false,
         ] : [
             'driver'                  => 's3',
-            'key'                     => env('S3_KEY', '02beaa1bdbc1b2e411eb77929a6d21ee'),
-            'secret'                  => env('S3_SECRET', 'eb785fc9237b80c1d03b3f0a4dd380df'),
+            'key'                     => env('S3_KEY'),
+            'secret'                  => env('S3_SECRET'),
             'region'                  => env('S3_REGION', 'us-east-1'),
             'bucket'                  => env('S3_BUCKET', 'asset'),
             'url'                     => env('S3_URL', 'https://sin1.contabostorage.com/adef61e95f524badb0b95b15d2c793b7:asset'),
@@ -91,8 +91,8 @@ return [
             'report'     => false,
         ] : [
             'driver'                  => 's3',
-            'key'                     => env('S3_KEY', '02beaa1bdbc1b2e411eb77929a6d21ee'),
-            'secret'                  => env('S3_SECRET', 'eb785fc9237b80c1d03b3f0a4dd380df'),
+            'key'                     => env('S3_KEY'),
+            'secret'                  => env('S3_SECRET'),
             'region'                  => env('S3_REGION', 'us-east-1'),
             'bucket'                  => env('S3_BUCKET', 'asset'),
             'url'                     => rtrim(env('APP_URL', 'http://localhost'), '/') . '/asset-photo-thumb',
@@ -105,8 +105,8 @@ return [
         // Dedicated disk for sync to Contabo S3, even when local fallback is active
         's3_direct' => [
             'driver'                  => 's3',
-            'key'                     => env('S3_KEY', '02beaa1bdbc1b2e411eb77929a6d21ee'),
-            'secret'                  => env('S3_SECRET', 'eb785fc9237b80c1d03b3f0a4dd380df'),
+            'key'                     => env('S3_KEY'),
+            'secret'                  => env('S3_SECRET'),
             'region'                  => env('S3_REGION', 'us-east-1'),
             'bucket'                  => env('S3_BUCKET', 'asset'),
             'url'                     => env('S3_URL', 'https://sin1.contabostorage.com/adef61e95f524badb0b95b15d2c793b7:asset'),
