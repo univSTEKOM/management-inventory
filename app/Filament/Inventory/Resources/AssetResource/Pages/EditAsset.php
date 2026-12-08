@@ -169,20 +169,8 @@ class EditAsset extends EditRecord
         if ($this->purchaseData) {
             if (array_key_exists('invoice_document', $this->purchaseData)) {
                 $invoiceDocument = $this->purchaseData['invoice_document'];
-                $existingDoc = $this->record->documents()->where('type', 'invoice')->first();
-                if ($invoiceDocument) {
-                    $path = is_array($invoiceDocument) ? reset($invoiceDocument) : $invoiceDocument;
-                    if ($existingDoc) {
-                        $existingDoc->update(['document_path' => $path]);
-                    } else {
-                        $this->record->documents()->create([
-                            'type' => 'invoice',
-                            'document_path' => $path,
-                        ]);
-                    }
-                } elseif ($existingDoc) {
-                    $existingDoc->delete();
-                }
+                $path = is_array($invoiceDocument) ? reset($invoiceDocument) : $invoiceDocument;
+                \App\Services\AssetInvoiceService::syncInvoiceDocument($this->record, $path ?: null, deleteIfEmpty: true);
             }
 
             if ($this->record->purchaseItem) {
