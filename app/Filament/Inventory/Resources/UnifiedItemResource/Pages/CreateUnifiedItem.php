@@ -14,6 +14,13 @@ class CreateUnifiedItem extends CreateRecord
     protected ?array $purchaseData = null;
 
     /**
+     * Path foto barang yang sudah tersimpan di disk (hasil upload form).
+     * Field `asset_photos` tidak ikut di-dehydrate ke $data, jadi dibaca
+     * dari state form di mutateFormDataBeforeCreate().
+     */
+    protected array $photoPaths = [];
+
+    /**
      * Flag to detect when the creation is for Supply (InventoryBalance path).
      * This prevents afterCreate() from running logic that requires a persisted Asset record.
      */
@@ -32,6 +39,13 @@ class CreateUnifiedItem extends CreateRecord
 
     protected function mutateFormDataBeforeCreate(array $data): array
     {
+        // Upload sudah dipindahkan ke disk saat form di-dehydrate, sehingga state
+        // berisi path string. Abaikan entri yang belum berupa path (objek upload).
+        $this->photoPaths = array_values(array_filter(
+            (array) ($this->data['asset_photos'] ?? []),
+            fn ($path) => is_string($path) && $path !== '',
+        ));
+
         // Extract purchase data
         if (isset($data['purchase_data'])) {
             $this->purchaseData = $data['purchase_data'];
@@ -206,6 +220,23 @@ class CreateUnifiedItem extends CreateRecord
 
             $firstAsset = null;
 
+            // Invoice & foto berlaku untuk SETIAP unit yang dibuat.
+            $invoiceDocument = $this->purchaseData['invoice_document'] ?? null;
+            $invoicePath = is_array($invoiceDocument) ? reset($invoiceDocument) : $invoiceDocument;
+
+            $photoMeta = [];
+            if ($this->photoPaths !== []) {
+                $disk = \Illuminate\Support\Facades\Storage::disk('s3');
+                foreach ($this->photoPaths as $index => $path) {
+                    $photoMeta[] = [
+                        'file_path'  => $path,
+                        'file_size'  => $disk->exists($path) ? $disk->size($path) : null,
+                        'mime_type'  => $disk->exists($path) ? $disk->mimeType($path) : null,
+                        'sort_order' => $index,
+                    ];
+                }
+            }
+
             // 3. Create N individual Asset records (1 record = 1 physical unit)
             for ($i = 0; $i < $quantity; $i++) {
                 // Each unit gets its own unique inventory_number (Kode Barang)
@@ -217,6 +248,17 @@ class CreateUnifiedItem extends CreateRecord
                 // Barcode is generated automatically by AssetObserver::creating()
 
                 $asset = \App\Models\Asset::create($assetData);
+
+                if ($invoicePath) {
+                    $asset->documents()->create([
+                        'type' => 'invoice',
+                        'document_path' => $invoicePath,
+                    ]);
+                }
+
+                foreach ($photoMeta as $photo) {
+                    $asset->photos()->create($photo);
+                }
 
                 if ($i === 0) {
                     $firstAsset = $asset;

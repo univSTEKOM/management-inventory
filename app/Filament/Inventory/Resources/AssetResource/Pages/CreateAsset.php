@@ -14,6 +14,13 @@ class CreateAsset extends CreateRecord
     protected ?array $purchaseData = null;
 
     /**
+     * Path foto barang yang sudah tersimpan di disk (hasil upload form).
+     * Field `asset_photos` tidak ikut di-dehydrate ke $data, jadi dibaca
+     * dari state form di mutateFormDataBeforeCreate().
+     */
+    protected array $photoPaths = [];
+
+    /**
      * Flag to detect when the creation is for Supply (InventoryBalance path).
      * This prevents afterCreate() from running logic that requires a persisted Asset record.
      */
@@ -32,6 +39,13 @@ class CreateAsset extends CreateRecord
 
     protected function mutateFormDataBeforeCreate(array $data): array
     {
+        // Upload sudah dipindahkan ke disk saat form di-dehydrate, sehingga state
+        // berisi path string. Abaikan entri yang belum berupa path (objek upload).
+        $this->photoPaths = array_values(array_filter(
+            (array) ($this->data['asset_photos'] ?? []),
+            fn ($path) => is_string($path) && $path !== '',
+        ));
+
         // Extract purchase data
         if (isset($data['purchase_data'])) {
             $this->purchaseData = $data['purchase_data'];
@@ -194,6 +208,20 @@ class CreateAsset extends CreateRecord
                 $invoicePath = is_array($invoiceDocument) ? reset($invoiceDocument) : $invoiceDocument;
             }
 
+            // Metadata foto dihitung sekali; file yang sama dipakai oleh semua unit.
+            $photoMeta = [];
+            if ($this->photoPaths !== []) {
+                $disk = \Illuminate\Support\Facades\Storage::disk('s3');
+                foreach ($this->photoPaths as $index => $path) {
+                    $photoMeta[] = [
+                        'file_path'  => $path,
+                        'file_size'  => $disk->exists($path) ? $disk->size($path) : null,
+                        'mime_type'  => $disk->exists($path) ? $disk->mimeType($path) : null,
+                        'sort_order' => $index,
+                    ];
+                }
+            }
+
             for ($i = 0; $i < $quantity; $i++) {
                 // Each unit gets its own unique inventory_number (Kode Barang)
                 $inventoryNumber = \App\Services\InventoryNumberGenerator::generate();
@@ -210,6 +238,11 @@ class CreateAsset extends CreateRecord
                         'type' => 'invoice',
                         'document_path' => $invoicePath,
                     ]);
+                }
+
+                // Foto berlaku untuk SETIAP unit, bukan hanya unit pertama.
+                foreach ($photoMeta as $photo) {
+                    $asset->photos()->create($photo);
                 }
 
                 if ($i === 0) {
