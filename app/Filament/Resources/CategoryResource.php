@@ -49,11 +49,11 @@ class CategoryResource extends Resource
                             ->label('Kode Kategori')
                             ->unique(ignoreRecord: true)
                             ->maxLength(255),
-                        Components\Select::make('type')
+                        Components\CheckboxList::make('classifications')
                             ->label('Klasifikasi')
-                            ->options(Category::TYPES)
-                            ->required()
-                            ->default('asset'),
+                            ->relationship('classifications', 'name')
+                            ->columns(3)
+                            ->required(),
 
                         Components\TextInput::make('useful_life')
                             ->label('Masa Manfaat (Tahun)')
@@ -81,9 +81,8 @@ class CategoryResource extends Resource
                 Tables\Columns\TextColumn::make('code')
                     ->label('Kode')
                     ->searchable(),
-                Tables\Columns\TextColumn::make('type')
+                Tables\Columns\TextColumn::make('classifications.name')
                     ->label('Klasifikasi')
-                    ->formatStateUsing(fn (string $state): string => Category::TYPES[$state] ?? $state)
                     ->badge(),
 
                 Tables\Columns\IconColumn::make('active')
@@ -91,7 +90,11 @@ class CategoryResource extends Resource
                     ->boolean(),
             ])
             ->filters([
-
+                Tables\Filters\SelectFilter::make('classifications')
+                    ->label('Klasifikasi')
+                    ->relationship('classifications', 'name')
+                    ->multiple()
+                    ->preload(),
                 Tables\Filters\TernaryFilter::make('active')
                     ->label('Status Aktif')
             ])

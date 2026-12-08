@@ -2,9 +2,8 @@
 
 namespace App\Filament\Inventory\Resources\InventoryCategoryResource\Pages;
 
-use App\Filament\Inventory\Resources\InventoryCategoryResource;
 use App\Filament\Inventory\Resources\AssetResource;
-use App\Models\Asset;
+use App\Filament\Inventory\Resources\InventoryCategoryResource;
 use Filament\Actions;
 use Filament\Resources\Pages\ViewRecord;
 use Illuminate\Support\Facades\Auth;
@@ -26,9 +25,6 @@ class ViewInventoryCategory extends ViewRecord
 
     protected function mutateFormDataBeforeFill(array $data): array
     {
-        if (Auth::user()->hasPermissionTo('financial.view') && $this->record->purchase) {
-            $data['purchase_data'] = $this->record->purchase->toArray();
-        }
-        return $data;
+        return AssetResource::fillPurchaseFormData($this->record, $data);
     }
 }

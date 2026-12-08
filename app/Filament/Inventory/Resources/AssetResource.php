@@ -911,6 +911,42 @@ class AssetResource extends Resource
             ->withExists(['photos as has_photo' => fn (Builder $q) => $q->where('file_path', '<>', '')]);
     }
 
+    /**
+     * Isi state `purchase_data` (harga, jumlah, satuan, tahun perolehan, sumber dana,
+     * dan dokumen invoice) untuk halaman View/Edit Asset.
+     */
+    public static function fillPurchaseFormData(Asset $record, array $data): array
+    {
+        $data['purchase_data'] = [];
+
+        if (array_key_exists('ownership', $data)) {
+            $data['purchase_data']['ownership'] = $data['ownership'];
+        }
+        if (array_key_exists('unit', $data)) {
+            $data['purchase_data']['unit'] = $data['unit'];
+        }
+
+        if ($record->purchaseItem) {
+            $purchaseItemData = $record->purchaseItem->toArray();
+
+            if ($record->purchaseItem->purchase) {
+                $purchaseItemData['ownership'] = $record->purchaseItem->purchase->ownership;
+                $purchaseItemData['purchase_date'] = $record->purchaseItem->purchase->purchase_date;
+            }
+
+            $data['purchase_data'] = array_merge($data['purchase_data'], $purchaseItemData);
+        } elseif ($record->purchase) {
+            $data['purchase_data'] = array_merge($data['purchase_data'], $record->purchase->toArray());
+        }
+
+        $invoiceDoc = $record->documents()->where('type', 'invoice')->first();
+        if ($invoiceDoc) {
+            $data['purchase_data']['invoice_document'] = $invoiceDoc->document_path;
+        }
+
+        return $data;
+    }
+
     public static function getPages(): array
     {
         return [

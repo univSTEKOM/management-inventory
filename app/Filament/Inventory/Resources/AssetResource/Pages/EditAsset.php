@@ -3,6 +3,7 @@
 namespace App\Filament\Inventory\Resources\AssetResource\Pages;
 
 use App\Filament\Inventory\Resources\AssetResource;
+use App\Filament\Support\Concerns\FillsPurchaseData;
 use Filament\Actions;
 use Filament\Resources\Pages\EditRecord;
 use App\Models\AssetPriceHistory;
@@ -10,6 +11,8 @@ use Illuminate\Support\Facades\Auth;
 
 class EditAsset extends EditRecord
 {
+    use FillsPurchaseData;
+
     protected static string $resource = AssetResource::class;
 
     public function getTitle(): string|\Illuminate\Contracts\Support\Htmlable
@@ -53,38 +56,7 @@ class EditAsset extends EditRecord
             $data['kondisi'] = 'unchecked';
         }
 
-        $data['purchase_data'] = [];
-        
-        if (array_key_exists('ownership', $data)) {
-            $data['purchase_data']['ownership'] = $data['ownership'];
-        }
-        if (array_key_exists('unit', $data)) {
-            $data['purchase_data']['unit'] = $data['unit'];
-        }
-
-        // Populate purchase data for the edit form if user has permission
-        if ($this->record->purchaseItem) {
-            // New Architecture
-            $purchaseItemData = $this->record->purchaseItem->toArray();
-            
-            // Bring ownership and purchase_date from parent Purchase if available
-            if ($this->record->purchaseItem->purchase) {
-                $purchaseItemData['ownership'] = $this->record->purchaseItem->purchase->ownership;
-                $purchaseItemData['purchase_date'] = $this->record->purchaseItem->purchase->purchase_date;
-            }
-            
-            $data['purchase_data'] = array_merge($data['purchase_data'], $purchaseItemData);
-        } elseif ($this->record->purchase) {
-            // Legacy Fallback
-            $data['purchase_data'] = array_merge($data['purchase_data'], $this->record->purchase->toArray());
-        }
-
-        $invoiceDoc = $this->record->documents()->where('type', 'invoice')->first();
-        if ($invoiceDoc) {
-            $data['purchase_data']['invoice_document'] = $invoiceDoc->document_path;
-        }
-
-        return $data;
+        return $this->fillPurchaseData($data);
     }
 
     protected function mutateFormDataBeforeSave(array $data): array
