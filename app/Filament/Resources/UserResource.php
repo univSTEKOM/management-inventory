@@ -131,6 +131,7 @@ class UserResource extends Resource
             'assets.bulk_move_location' => 'Pindah Ruangan Massal (Bulk Edit)',
             'assets.bulk_print_checklist' => 'Cetak Checklist Massal',
             'assets.bulk_print_barcode' => 'Cetak Barcode / Label Massal',
+            'assets.bulk_add_invoice' => 'Tambah Faktur Massal (Bulk Add Invoice)',
             // Supplies
             'supplies.stock_in' => 'Stok Masuk Barang Habis Pakai',
             'supplies.update' => 'Mengubah Data Barang Habis Pakai',

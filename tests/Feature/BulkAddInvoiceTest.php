@@ -48,11 +48,11 @@ class BulkAddInvoiceTest extends TestCase
             ->assertTableBulkActionHidden('addInvoiceBulk');
 
         $authorized = User::factory()->create();
-        $updatePerm = Permission::firstOrCreate(['name' => 'assets.update']);
+        $bulkInvoicePerm = Permission::firstOrCreate(['name' => 'assets.bulk_add_invoice']);
         $authorized->permissions()->attach([
             $panelPerm->id => ['type' => 'allow'],
             $viewPerm->id => ['type' => 'allow'],
-            $updatePerm->id => ['type' => 'allow'],
+            $bulkInvoicePerm->id => ['type' => 'allow'],
         ]);
         $this->actingAs($authorized);
 

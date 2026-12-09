@@ -42,8 +42,6 @@ class AssetInvoiceService
 
         return $user->hasRole('superadmin')
             || $user->hasRole('Superadmin')
-            || $user->hasPermissionTo('assets.update')
-            || $user->hasPermissionTo('financial.update')
             || $user->hasPermissionTo('assets.bulk_add_invoice');
     }
 
