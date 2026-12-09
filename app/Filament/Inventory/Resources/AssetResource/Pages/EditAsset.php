@@ -168,9 +168,11 @@ class EditAsset extends EditRecord
     {
         if ($this->purchaseData) {
             if (array_key_exists('invoice_document', $this->purchaseData)) {
-                $invoiceDocument = $this->purchaseData['invoice_document'];
-                $path = is_array($invoiceDocument) ? reset($invoiceDocument) : $invoiceDocument;
-                \App\Services\AssetInvoiceService::syncInvoiceDocument($this->record, $path ?: null, deleteIfEmpty: true);
+                $invoiceDocuments = $this->purchaseData['invoice_document'];
+                $paths = is_array($invoiceDocuments)
+                    ? array_values(array_filter($invoiceDocuments, fn ($p) => is_string($p) && trim($p) !== ''))
+                    : (is_string($invoiceDocuments) && trim($invoiceDocuments) !== '' ? [trim($invoiceDocuments)] : []);
+                \App\Services\AssetInvoiceService::syncInvoiceDocuments($this->record, $paths);
             }
 
             if ($this->record->purchaseItem) {

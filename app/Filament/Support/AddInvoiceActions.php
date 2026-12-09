@@ -63,6 +63,7 @@ class AddInvoiceActions
 
                     FileUpload::make('invoice_document')
                         ->disk('s3_thumb')
+                        ->visibility('public')
                         ->label('Dokumen Invoice / Nota (Maks ' . AssetInvoiceService::MAX_INVOICE_DOCUMENTS . ')')
                         ->multiple()
                         ->maxFiles(AssetInvoiceService::MAX_INVOICE_DOCUMENTS)

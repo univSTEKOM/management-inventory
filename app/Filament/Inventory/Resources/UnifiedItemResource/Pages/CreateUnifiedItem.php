@@ -221,8 +221,10 @@ class CreateUnifiedItem extends CreateRecord
             $firstAsset = null;
 
             // Invoice & foto berlaku untuk SETIAP unit yang dibuat.
-            $invoiceDocument = $this->purchaseData['invoice_document'] ?? null;
-            $invoicePath = is_array($invoiceDocument) ? reset($invoiceDocument) : $invoiceDocument;
+            $invoiceDocuments = $this->purchaseData['invoice_document'] ?? [];
+            $invoicePaths = is_array($invoiceDocuments)
+                ? array_values(array_filter($invoiceDocuments, fn ($p) => is_string($p) && trim($p) !== ''))
+                : (is_string($invoiceDocuments) && trim($invoiceDocuments) !== '' ? [trim($invoiceDocuments)] : []);
 
             $photoMeta = [];
             if ($this->photoPaths !== []) {
@@ -249,7 +251,7 @@ class CreateUnifiedItem extends CreateRecord
 
                 $asset = \App\Models\Asset::create($assetData);
 
-                if ($invoicePath) {
+                foreach ($invoicePaths as $invoicePath) {
                     $asset->documents()->create([
                         'type' => 'invoice',
                         'document_path' => $invoicePath,

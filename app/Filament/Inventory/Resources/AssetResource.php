@@ -299,21 +299,24 @@ class AssetResource extends Resource
 
                         Group::make()->schema([
                             Components\FileUpload::make('invoice_document')
-                                ->disk('s3')
+                                ->disk('s3_thumb')
+                                ->visibility('public')
                                 ->label('Dokumen Invoice / Nota')
-                                ->acceptedFileTypes([
-                                    'application/pdf',
-                                    'application/x-pdf',
-                                    'image/jpeg',
-                                    'image/png',
-                                    'image/webp',
-                                    'image/heic',
-                                    'image/heif',
-                                ])
-                                ->maxSize(10240) // 10MB
+                                ->multiple()
+                                ->maxFiles(\App\Services\AssetInvoiceService::MAX_INVOICE_DOCUMENTS)
+                                ->reorderable()
+                                ->image()
+                                ->imageEditor()
                                 ->imageResizeMode('contain')
                                 ->imageResizeTargetWidth('2000')
                                 ->imageResizeTargetHeight('2000')
+                                ->imagePreviewHeight('200')
+                                ->acceptedFileTypes([
+                                    'image/jpeg',
+                                    'image/png',
+                                    'image/webp',
+                                ])
+                                ->maxSize(10240) // 10MB
                                 ->directory('invoice-documents')
                                 ->openable()
                                 ->downloadable()
@@ -941,9 +944,14 @@ class AssetResource extends Resource
             $data['purchase_data'] = array_merge($data['purchase_data'], $record->purchase->toArray());
         }
 
-        $invoiceDoc = $record->documents()->where('type', 'invoice')->first();
-        if ($invoiceDoc) {
-            $data['purchase_data']['invoice_document'] = $invoiceDoc->document_path;
+        $invoiceDocs = $record->documents()
+            ->where('type', 'invoice')
+            ->pluck('document_path')
+            ->filter()
+            ->values()
+            ->all();
+        if (! empty($invoiceDocs)) {
+            $data['purchase_data']['invoice_document'] = $invoiceDocs;
         }
 
         return $data;

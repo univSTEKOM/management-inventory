@@ -202,11 +202,10 @@ class CreateAsset extends CreateRecord
             $firstAsset = null;
 
             // 3. Create N individual Asset records (1 record = 1 physical unit)
-            $invoiceDocument = $this->purchaseData['invoice_document'] ?? null;
-            $invoicePath = null;
-            if ($invoiceDocument) {
-                $invoicePath = is_array($invoiceDocument) ? reset($invoiceDocument) : $invoiceDocument;
-            }
+            $invoiceDocuments = $this->purchaseData['invoice_document'] ?? [];
+            $invoicePaths = is_array($invoiceDocuments)
+                ? array_values(array_filter($invoiceDocuments, fn ($p) => is_string($p) && trim($p) !== ''))
+                : (is_string($invoiceDocuments) && trim($invoiceDocuments) !== '' ? [trim($invoiceDocuments)] : []);
 
             // Metadata foto dihitung sekali; file yang sama dipakai oleh semua unit.
             $photoMeta = [];
@@ -233,7 +232,7 @@ class CreateAsset extends CreateRecord
 
                 $asset = static::getModel()::create($assetData);
                 
-                if ($invoicePath) {
+                foreach ($invoicePaths as $invoicePath) {
                     $asset->documents()->create([
                         'type' => 'invoice',
                         'document_path' => $invoicePath,

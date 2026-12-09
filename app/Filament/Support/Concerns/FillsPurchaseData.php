@@ -34,9 +34,14 @@ trait FillsPurchaseData
             }
         }
 
-        $invoiceDoc = $this->record->documents()->where('type', 'invoice')->first();
-        if ($invoiceDoc) {
-            $data['purchase_data']['invoice_document'] = $invoiceDoc->document_path;
+        $invoiceDocs = $this->record->documents()
+            ->where('type', 'invoice')
+            ->pluck('document_path')
+            ->filter()
+            ->values()
+            ->all();
+        if (! empty($invoiceDocs)) {
+            $data['purchase_data']['invoice_document'] = $invoiceDocs;
         }
 
         return $data;
