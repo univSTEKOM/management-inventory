@@ -85,7 +85,7 @@ return [
         's3_thumb' => (env('S3_DRIVER') === 'local' || in_array(env('FILESYSTEM_DISK'), ['local', 'public'])) ? [
             'driver'     => 'local',
             'root'       => storage_path('app/public'),
-            'url'        => rtrim(env('APP_URL', 'http://localhost'), '/') . '/asset-photo-thumb',
+            'url'        => '/asset-photo-thumb',
             'visibility' => 'public',
             'throw'      => false,
             'report'     => false,
@@ -95,7 +95,7 @@ return [
             'secret'                  => env('S3_SECRET'),
             'region'                  => env('S3_REGION', 'us-east-1'),
             'bucket'                  => env('S3_BUCKET', 'asset'),
-            'url'                     => rtrim(env('APP_URL', 'http://localhost'), '/') . '/asset-photo-thumb',
+            'url'                     => '/asset-photo-thumb',
             'endpoint'                => env('S3_ENDPOINT', 'https://sin1.contabostorage.com'),
             'use_path_style_endpoint' => true,
             'throw'                   => true,

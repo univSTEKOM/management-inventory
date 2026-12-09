@@ -3,6 +3,7 @@
 namespace App\Filament\Inventory\Resources;
 
 use App\Filament\Inventory\Resources\AssetResource\Pages;
+use App\Filament\Support\AddInvoiceActions;
 use App\Filament\Support\AddPhotoActions;
 use App\Filament\Support\ChangeBrandActions;
 use App\Filament\Support\ChangeCategoryActions;
@@ -893,6 +894,7 @@ class AssetResource extends Resource
                 PrintBarcodeActions::bulkAction(),
                 PrintChecklistActions::bulkAction(),
                 AddPhotoActions::bulkAction(),
+                AddInvoiceActions::bulkAction(),
                 MoveLocationActions::bulkAction(),
                 ChangeCategoryActions::bulkAction(),
                 ChangeBrandActions::bulkAction(),
