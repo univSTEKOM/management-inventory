@@ -10,9 +10,12 @@ use App\Filament\Support\ChangeNameActions;
 use App\Filament\Support\DeleteItemsActions;
 use App\Filament\Support\MoveLocationActions;
 use App\Models\AuditLog;
+use App\Models\Classification;
 use App\Models\InventoryBalance;
 use App\Models\InventoryBalanceUnit;
+use App\Models\Purchase;
 use App\Models\PurchaseItem;
+use App\Services\AuditLogger;
 use App\Support\SharedPhotoFiles;
 use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
@@ -158,16 +161,23 @@ class InventoryBalanceResource extends Resource
                         ->color('gray')
                         ->modalHeading(fn (InventoryBalance $record) => 'Edit: '.$record->name)
                         ->modalDescription('Jika kategori, nama, merk, dan lokasi sama dengan barang lain, stok beserta riwayat pembelian akan digabung.')
-                        ->fillForm(fn (InventoryBalance $record): array => [
-                            'name' => $record->name,
-                            'category_id' => $record->category_id,
-                            'brand' => $record->brand,
-                            'notes' => $record->notes,
-                            'location_id' => $record->location_id,
-                            'campus_id' => $record->campus_id,
-                            'pic_id' => $record->pic_id,
-                            'photo' => $record->photo,
-                        ])
+                        ->fillForm(function (InventoryBalance $record): array {
+                            $latestItem = $record->purchaseItems()->latest('id')->first();
+                            $unitPrice = $latestItem?->unit_price !== null ? (float) $latestItem->unit_price : null;
+
+                            return [
+                                'name' => $record->name,
+                                'category_id' => $record->category_id,
+                                'brand' => $record->brand,
+                                'notes' => $record->notes,
+                                'location_id' => $record->location_id,
+                                'campus_id' => $record->campus_id,
+                                'pic_id' => $record->pic_id,
+                                'photo' => $record->photo,
+                                'unit_price' => $unitPrice,
+                                'total_price' => $unitPrice !== null ? $unitPrice * (int) $record->quantity : null,
+                            ];
+                        })
                         ->form([
                             Forms\Components\TextInput::make('name')
                                 ->label('Nama Barang')
@@ -220,6 +230,22 @@ class InventoryBalanceResource extends Resource
                                 ->relationship('pic', 'name')
                                 ->searchable()
                                 ->preload(),
+                            Forms\Components\TextInput::make('unit_price')
+                                ->label('Harga Satuan')
+                                ->numeric()
+                                ->minValue(0)
+                                ->prefix('Rp')
+                                ->live(onBlur: true)
+                                ->afterStateUpdated(function ($set, $state, InventoryBalance $record): void {
+                                    $price = filled($state) ? (float) $state : null;
+                                    $set('total_price', $price !== null ? $price * (int) $record->quantity : null);
+                                }),
+                            Forms\Components\TextInput::make('total_price')
+                                ->label(fn (InventoryBalance $record): string => 'Total Harga (' . (int) $record->quantity . ' ' . ($record->unit ?: 'unit') . ')')
+                                ->numeric()
+                                ->prefix('Rp')
+                                ->disabled()
+                                ->dehydrated(),
                             Forms\Components\FileUpload::make('photo')
                                 ->label('Foto Barang')
                                 ->image()
@@ -245,10 +271,52 @@ class InventoryBalanceResource extends Resource
                                 SharedPhotoFiles::deleteIfUnreferenced($record->photo, ['s3'], exceptBalanceId: $record->id);
                             }
 
-                            \App\Filament\Support\InventoryBalanceMerger::apply($record, array_merge(
-                                Arr::except($data, ['photo']),
-                                ['photo' => $newPhoto],
-                            ), 'updated');
+                            DB::transaction(function () use ($record, $data, $newPhoto): void {
+                                $unitPrice = array_key_exists('unit_price', $data) && filled($data['unit_price'])
+                                    ? (float) $data['unit_price']
+                                    : null;
+
+                                $latestItem = $record->purchaseItems()->latest('id')->first();
+                                if ($latestItem) {
+                                    $oldUnitPrice = $latestItem->unit_price !== null ? (float) $latestItem->unit_price : null;
+                                    if ($oldUnitPrice !== $unitPrice) {
+                                        $latestItem->update([
+                                            'unit_price' => $unitPrice,
+                                            'total_price' => $unitPrice !== null ? $unitPrice * (int) $latestItem->quantity : null,
+                                        ]);
+                                        if ($latestItem->purchase) {
+                                            $latestItem->purchase->update([
+                                                'total_amount' => $latestItem->purchase->purchaseItems()->originalAcquisitions()->sum('total_price'),
+                                            ]);
+                                        }
+                                        AuditLogger::log('updated', $record, ['unit_price' => $oldUnitPrice], ['unit_price' => $unitPrice], 'Edit harga BHP');
+                                    }
+                                } elseif ($unitPrice !== null) {
+                                    $qty = max(1, (int) $record->quantity);
+                                    $total = $unitPrice * $qty;
+                                    $purchase = Purchase::create([
+                                        'ownership' => 'company',
+                                        'total_amount' => $total,
+                                    ]);
+                                    $record->purchaseItems()->create([
+                                        'purchase_id' => $purchase->id,
+                                        'category_id' => $record->category_id,
+                                        'classification_id' => Classification::where('slug', 'barang-habis-pakai')->value('id'),
+                                        'name' => $record->name,
+                                        'quantity' => $qty,
+                                        'unit' => $record->unit,
+                                        'unit_price' => $unitPrice,
+                                        'total_price' => $total,
+                                        'is_capitalized' => false,
+                                    ]);
+                                    AuditLogger::log('updated', $record, ['unit_price' => null], ['unit_price' => $unitPrice], 'Edit harga BHP');
+                                }
+
+                                \App\Filament\Support\InventoryBalanceMerger::apply($record, array_merge(
+                                    Arr::except($data, ['photo', 'unit_price', 'total_price']),
+                                    ['photo' => $newPhoto],
+                                ), 'updated');
+                            });
 
                             Notification::make()
                                 ->title('Berhasil diperbarui')
