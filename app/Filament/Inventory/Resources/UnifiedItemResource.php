@@ -14,8 +14,10 @@ use App\Filament\Support\DeleteItemsActions;
 use App\Filament\Support\MoveLocationActions;
 use App\Filament\Support\PrintBarcodeActions;
 use App\Filament\Support\PrintChecklistActions;
+use App\Models\Asset;
 use App\Models\Campus;
 use App\Models\Category;
+use App\Models\Classification;
 use App\Models\Location;
 use App\Models\UnifiedItem;
 use Filament\Actions\Action;
@@ -106,9 +108,9 @@ class UnifiedItemResource extends Resource
                     ->searchable()
                     ->toggleable()
                     ->placeholder('-')
-                    ->formatStateUsing(fn ($state) => \App\Models\Asset::cleanNotes($state))
+                    ->formatStateUsing(fn ($state) => Asset::cleanNotes($state))
                     ->limit(50)
-                    ->tooltip(fn ($state) => \App\Models\Asset::cleanNotes($state)),
+                    ->tooltip(fn ($state) => Asset::cleanNotes($state)),
                 Tables\Columns\TextColumn::make('unit_name')
                     ->label('Satuan')
                     ->toggleable()
@@ -189,6 +191,9 @@ class UnifiedItemResource extends Resource
             ])
             ->defaultSort('created_at', 'desc')
             ->filters([
+                Tables\Filters\SelectFilter::make('classification_slug')
+                    ->label('Klasifikasi')
+                    ->options(fn () => Classification::orderBy('name')->pluck('name', 'slug')),
                 // has_photo dihitung di subquery UnifiedItem (asset_photos untuk
                 // Aset/Inventaris/BHP individual, inventory_balances.photo untuk
                 // Stok BHP), jadi filter jalan di query backend + pagination.

@@ -1,21 +1,12 @@
 @import '../../../../vendor/filament/filament/resources/css/theme.css';
+@import '../dashboard.css';
+@import '../asset-scanner.css';
 
 @custom-variant dark (&:where(.dark, .dark *));
 
 @source '../../../../app/Filament/**/*';
 @source '../../../../resources/views/filament/**/*';
 @source '../../../../resources/views/vendor/filament-panels/**/*';
-
-/* Sidebar Vertical Border Line on Right and Background */
-aside.fi-sidebar,
-.fi-sidebar {
-    @apply !border-r !border-gray-200 !bg-white;
-}
-
-:is(.dark aside.fi-sidebar),
-:is(.dark .fi-sidebar) {
-    @apply !border-white/10 !bg-gray-900;
-}
 
 /* Tombol default: ring cuma 10% opacity & icon abu-abu terang -> pudar di bg putih. Perkuat kontrasnya. */
 .fi-btn:not(.fi-outlined):not(.fi-color) {

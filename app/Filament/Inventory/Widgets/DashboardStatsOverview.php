@@ -33,8 +33,8 @@ class DashboardStatsOverview extends StatsOverviewWidget
         $stats = [];
 
         if ($user->hasPermissionTo('dashboard.widget.total_assets')) {
-            $stats[] = Stat::make('Total Barang / Aset', Asset::count())
-                ->description('Semua barang terdaftar')
+            $stats[] = Stat::make('Unit Barang Terdaftar', Asset::count())
+                ->description('Record barang, termasuk antrean masuk')
                 ->descriptionIcon('heroicon-m-cube')
                 ->color('primary')
                 ->extraAttributes([

@@ -2,33 +2,54 @@
 
 namespace App\Filament\Inventory\Pages;
 
+use App\Filament\Inventory\Forms\AssetScannerForm;
 use App\Models\Asset;
-use Filament\Pages\Page;
-use Filament\Notifications\Notification;
-use Illuminate\Support\Facades\Auth;
-use Filament\Forms\Contracts\HasForms;
+use App\Services\AssetScanner\AssetDetailsUpdater;
+use App\Services\AssetScanner\AssetLookup;
 use Filament\Forms\Concerns\InteractsWithForms;
+use Filament\Forms\Contracts\HasForms;
+use Filament\Notifications\Notification;
+use Filament\Pages\Page;
 use Filament\Schemas\Schema;
-use Filament\Forms\Components;
+use Illuminate\Contracts\Support\Htmlable;
+use Illuminate\Support\Facades\Auth;
+use Livewire\Attributes\Locked;
+use Throwable;
 
 class AssetScanner extends Page implements HasForms
 {
     use InteractsWithForms;
-    public static function getNavigationIcon(): string | \Illuminate\Contracts\Support\Htmlable | null
+
+    private const MAX_BARCODE_LENGTH = 255;
+
+    protected string $view = 'filament.pages.asset-scanner';
+
+    protected static ?string $title = 'Scanner Aset';
+
+    #[Locked]
+    public ?Asset $scannedAsset = null;
+
+    #[Locked]
+    public string $scanState = 'empty';
+
+    public ?string $scanError = null;
+
+    public ?array $data = [];
+
+    public static function getNavigationIcon(): string|Htmlable|null
     {
-        return 'heroicon-o-bars-4';
+        return 'heroicon-o-qr-code';
     }
-    
-    public static function getNavigationGroup(): string | \UnitEnum | null
+
+    public static function getNavigationGroup(): string|\UnitEnum|null
     {
         return 'Asset Management';
     }
-    
-    protected string $view = 'filament.pages.asset-scanner';
-    
-    protected static ?string $title = 'Scanner Aset';
-    
-    protected ?string $subheading = 'Scan barcode untuk menemukan aset.';
+
+    public function getHeading(): string|Htmlable|null
+    {
+        return null;
+    }
 
     public static function canAccess(): bool
     {
@@ -40,218 +61,94 @@ class AssetScanner extends Page implements HasForms
         return static::canAccess();
     }
 
-    public function mount()
+    public function mount(): void
     {
-        /** @var \App\Models\User|null $user */
-        $user = Auth::user();
-        
-        abort_unless($user && $user->hasPermissionTo('asset_scanner.use'), 403);
+        abort_unless(static::canAccess(), 403);
     }
-
-    public ?Asset $scannedAsset = null;
-    public ?string $scanError = null;
-    public ?array $data = [];
 
     public function form(Schema $form): Schema
     {
-        return $form
-            ->schema([
-                Components\TextInput::make('name')
-                    ->label('Nama Barang')
-                    ->required()
-                    ->maxLength(255),
-
-                Components\TextInput::make('brand')
-                    ->label('Merk/Tipe')
-                    ->maxLength(255),
-
-                Components\Select::make('category_id')
-                    ->label('Kategori')
-                    ->options(fn () => \App\Models\Category::whereHas(
-                        'classifications',
-                        fn ($q) => $q->whereKey($this->scannedAsset?->classification_id)
-                    )->pluck('name', 'id'))
-                    ->searchable()
-                    ->required()
-                    ->disabled(fn () => $this->scannedAsset?->status === 'baru_dilaporkan'),
-
-                Components\Select::make('status')
-                    ->label('Status')
-                    ->options([
-                        'stock'               => 'Tersedia',
-                        'active'              => 'Aktif / Digunakan',
-                        'borrowed'            => 'Dipinjam',
-                        'maintenance'         => 'Dalam Perbaikan',
-                        'lost'                => 'Hilang',
-                        'sold'                => 'Terjual',
-                        'disposed'            => 'Dihapuskan / Musnah',
-                        'baru_dilaporkan'     => 'Baru',
-                        'menunggu_pengecekan' => 'Menunggu Pengecekan',
-                    ])
-                    ->required()
-                    ->native(false)
-                    ->disabled(fn () => $this->scannedAsset?->status === 'baru_dilaporkan'),
-
-                Components\Select::make('kondisi')
-                    ->label('Kondisi')
-                    ->options([
-                        'good'         => 'Baik',
-                        'minor_damage' => 'Rusak Ringan',
-                        'major_damage' => 'Rusak Berat',
-                        'unchecked'    => 'Belum Dicek',
-                    ])
-                    ->required()
-                    ->native(false)
-                    ->disabled(fn () => $this->scannedAsset?->status === 'baru_dilaporkan'),
-
-                Components\Select::make('pic_id')
-                    ->label('Penanggung Jawab (PIC)')
-                    ->options(fn () => \App\Models\Employee::pluck('name', 'id'))
-                    ->searchable()
-                    ->preload()
-                    ->createOptionForm([
-                        Components\TextInput::make('name')->label('Nama Lengkap')->required(),
-                        Components\TextInput::make('employee_number')->label('Nomor Induk / NIP')->nullable(),
-                        Components\TextInput::make('department')->label('Departemen')->nullable(),
-                    ])
-                    ->createOptionUsing(fn (array $data) => \App\Models\Employee::create($data)->getKey()),
-
-                Components\Textarea::make('keterangan')
-                    ->label('Keterangan')
-                    ->rows(3)
-                    ->nullable(),
-
-                Components\FileUpload::make('asset_photos')
-                    ->disk('s3_thumb')
-                    ->label('Upload Foto (Maks 3)')
-                    ->multiple()
-                    ->maxFiles(3)
-                    ->image()
-                    ->imageEditor()
-                    ->imageResizeMode('contain')
-                    ->imageResizeTargetWidth('2000')
-                    ->imageResizeTargetHeight('2000')
-                    ->maxSize(5120) // 5MB limit
-                    ->directory('asset-photos')
-                    ->acceptedFileTypes(['image/jpeg', 'image/png', 'image/webp'])
-                    ->helperText('Dukungan format: JPG, PNG, WebP (Maks 5MB per file). Ambil foto dari kamera atau pilih dari galeri.')
-                    ->panelLayout('grid')
-                    ->appendFiles()
-                    // Tanpa atribut 'capture', browser mobile akan menampilkan
-                    // menu pilihan: "Ambil Foto" (kamera) ATAU "Pilih dari Galeri"
-                    ->extraInputAttributes(['accept' => 'image/*'])
-            ])
-            ->statePath('data');
+        return $form->schema(AssetScannerForm::components($this))->statePath('data');
     }
 
-    public function saveDetails()
+    public function saveDetails(): void
     {
-        if (!$this->scannedAsset) {
+        abort_unless(static::canAccess(), 403);
+
+        if (! $this->scannedAsset) {
             return;
         }
 
-        $state = $this->form->getState();
-        $record = $this->scannedAsset;
+        app(AssetDetailsUpdater::class)->update($this->scannedAsset, $this->form->getState());
 
-        $record->update([
-            'name' => $state['name'],
-            'brand' => $state['brand'],
-            'category_id' => $state['category_id'],
-            'status' => $state['status'],
-            'kondisi' => $state['kondisi'],
-            'pic_id' => $state['pic_id'],
-            'keterangan' => $state['keterangan'] ?? null,
-        ]);
+        Notification::make()->title('Perubahan Berhasil Disimpan')->success()->send();
 
-        $existingPaths = $record->photos->pluck('file_path')->toArray();
-        $newPaths = array_values($state['asset_photos'] ?? []);
-
-        $deletedPaths = array_diff($existingPaths, $newPaths);
-        foreach ($deletedPaths as $path) {
-            $record->photos()->where('file_path', $path)->first()?->delete();
-        }
-
-        $addedPaths = array_diff($newPaths, $existingPaths);
-        foreach ($addedPaths as $path) {
-            $record->photos()->create([
-                'file_path'  => $path,
-                'file_size'  => null,
-                'mime_type'  => null,
-            ]);
-        }
-
-        foreach ($newPaths as $index => $path) {
-            $record->photos()->where('file_path', $path)->update(['sort_order' => $index]);
-        }
-
-        Notification::make()
-            ->title('Perubahan Berhasil Disimpan')
-            ->success()
-            ->send();
-
-        // Kosongkan form dan state aset agar kembali ke tampilan awal (siap scan baru)
-        $this->scannedAsset = null;
-        $this->scanError = null;
+        $this->resetScanResult();
         $this->form->fill([]);
     }
 
-    public function handleScanResult($barcode)
+    public function handleScanResult(string $barcode): string
     {
-        // Server-side validation
-        if (empty($barcode)) {
-            return;
+        abort_unless(static::canAccess(), 403);
+
+        $barcode = trim($barcode);
+        if ($barcode === '') {
+            return $this->scanState;
         }
 
-        $normalized = \App\Services\InventoryNumberGenerator::normalizeManualInput($barcode);
+        $this->resetScanResult();
 
-        $asset = Asset::with(['category', 'location', 'pic', 'photos'])
-            ->withTrashed()
-            ->where(fn ($q) => $q->where('barcode', $barcode)
-                                 ->orWhere('inventory_number', $barcode)
-                                 ->when($normalized, fn ($query) => $query->orWhere('inventory_number', $normalized))
-            )
-            ->first();
-
-        if ($asset) {
-            if ($asset->trashed()) {
-                $this->scannedAsset = null;
-                $this->scanError = "Aset dengan barcode {$barcode} telah dihapus dari sistem.";
-                Notification::make()
-                    ->title('Aset Dihapus')
-                    ->body($this->scanError)
-                    ->danger()
-                    ->send();
-                return;
-            }
-
-            $this->scannedAsset = $asset;
-            $this->scanError = null;
-            
-            // Populate form state with existing details & photos
-            $this->form->fill([
-                'name' => $asset->name,
-                'brand' => $asset->brand,
-                'category_id' => $asset->category_id,
-                'status' => $asset->status,
-                'kondisi' => $asset->kondisi,
-                'pic_id' => $asset->pic_id,
-                'keterangan' => $asset->keterangan,
-                'asset_photos' => $asset->photos->sortBy('sort_order')->pluck('file_path')->toArray(),
-            ]);
-
-            Notification::make()
-                ->title('Aset Ditemukan')
-                ->success()
-                ->send();
-        } else {
-            $this->scannedAsset = null;
-            $this->scanError = "Tidak ditemukan barang dengan barcode {$barcode}.";
-            
-            Notification::make()
-                ->title('Aset Tidak Ditemukan')
-                ->body($this->scanError)
-                ->danger()
-                ->send();
+        if (mb_strlen($barcode) > self::MAX_BARCODE_LENGTH) {
+            return $this->failScan('invalid', 'Kode batang terlalu panjang. Periksa kode lalu coba lagi.');
         }
+
+        try {
+            return $this->findAsset($barcode);
+        } catch (Throwable $exception) {
+            report($exception);
+            $this->resetScanResult();
+
+            return $this->failScan('error', 'Data aset belum dapat dimuat. Coba lagi atau gunakan kode batang lain.');
+        }
+    }
+
+    protected function findAsset(string $barcode): string
+    {
+        $asset = app(AssetLookup::class)->find($barcode);
+
+        if (! $asset) {
+            return $this->failScan('not_found', "Tidak ditemukan barang dengan barcode {$barcode}.", 'Aset Tidak Ditemukan');
+        }
+
+        if ($asset->trashed()) {
+            return $this->failScan('deleted', "Aset dengan barcode {$barcode} telah dihapus dari sistem.", 'Aset Dihapus');
+        }
+
+        $this->scannedAsset = $asset;
+        $this->form->fill(AssetScannerForm::dataFor($asset));
+
+        Notification::make()->title('Aset Ditemukan')->success()->send();
+
+        return $this->scanState = 'found';
+    }
+
+    private function resetScanResult(): void
+    {
+        $this->scannedAsset = null;
+        $this->scanError = null;
+        $this->scanState = 'empty';
+        $this->data = [];
+    }
+
+    private function failScan(string $state, string $message, ?string $notificationTitle = null): string
+    {
+        $this->scanError = $message;
+        $this->scanState = $state;
+
+        if ($notificationTitle !== null) {
+            Notification::make()->title($notificationTitle)->body($message)->danger()->send();
+        }
+
+        return $state;
     }
 }

@@ -3,15 +3,17 @@
 namespace App\Providers\Filament;
 
 use App\Filament\Inventory\Pages\ReclassifyItems;
+use App\Filament\Inventory\Widgets\QuickAccessWidget;
 use App\Filament\Pages\Auth\CustomRequestPasswordReset;
 use App\Filament\Pages\Auth\EditProfile;
 use App\Filament\Pages\Auth\Login;
+use App\Filament\Support\Pages\InventoryDashboard;
+use App\Filament\Support\Widgets\InventoryOverview;
 use Filament\Http\Middleware\Authenticate;
 use Filament\Http\Middleware\AuthenticateSession;
 use Filament\Http\Middleware\DisableBladeIconComponents;
 use Filament\Http\Middleware\DispatchServingFilamentEvent;
 use Filament\Navigation\MenuItem;
-use Filament\Pages\Dashboard;
 use Filament\Panel;
 use Filament\PanelProvider;
 use Filament\Support\Colors\Color;
@@ -49,7 +51,7 @@ class InventoryPanelProvider extends PanelProvider
                 'primary' => Color::Blue,
             ])
             ->databaseNotifications()
-            ->sidebarWidth('20rem')
+            ->sidebarWidth('17rem')
             ->sidebarCollapsibleOnDesktop()
             ->navigationGroups([
                 'Asset Management',
@@ -82,12 +84,13 @@ class InventoryPanelProvider extends PanelProvider
             ->discoverResources(in: app_path('Filament/Inventory/Resources'), for: 'App\Filament\Inventory\Resources')
             ->discoverPages(in: app_path('Filament/Inventory/Pages'), for: 'App\Filament\Inventory\Pages')
             ->pages([
-                Dashboard::class,
+                InventoryDashboard::class,
                 ReclassifyItems::class,
             ])
             ->discoverWidgets(in: app_path('Filament/Inventory/Widgets'), for: 'App\Filament\Inventory\Widgets')
             ->widgets([
-                \App\Filament\Inventory\Widgets\QuickAccessWidget::class,
+                InventoryOverview::class,
+                QuickAccessWidget::class,
             ])
             ->middleware([
                 EncryptCookies::class,
@@ -101,7 +104,7 @@ class InventoryPanelProvider extends PanelProvider
                 DispatchServingFilamentEvent::class,
             ])
             ->renderHook(
-                \Filament\View\PanelsRenderHook::SIDEBAR_FOOTER,
+                PanelsRenderHook::SIDEBAR_FOOTER,
                 fn () => view('filament.components.floating-collapse-btn')
             )
             ->authMiddleware([
