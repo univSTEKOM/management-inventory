@@ -412,12 +412,7 @@ class AssetResource extends Resource
 
                             Components\Select::make('kondisi')
                                 ->label('Kondisi')
-                                ->options([
-                                    'good' => 'Baik',
-                                    'minor_damage' => 'Rusak Ringan',
-                                    'major_damage' => 'Rusak Berat',
-                                    'unchecked' => 'Belum Dicek',
-                                ])
+                                ->options(fn () => app(\App\Support\InventoryConditions::class)->options())
                                 ->required()
                                 ->default('good')
                                 ->native(false)

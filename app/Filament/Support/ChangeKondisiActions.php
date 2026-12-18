@@ -41,11 +41,7 @@ class ChangeKondisiActions
             ->form([
                 Select::make('new_kondisi')
                     ->label('Kondisi Baru')
-                    ->options([
-                        'good'                     => 'Baik',
-                        'minor_damage'             => 'Rusak Ringan',
-                        'major_damage'             => 'Rusak Berat',
-                    ])
+                    ->options(fn () => app(\App\Support\InventoryConditions::class)->assessedOptions())
                     ->required(),
                 Textarea::make('reason')
                     ->label('Alasan Perubahan')

@@ -4,6 +4,8 @@ namespace App\Filament\Inventory\Pages;
 
 use App\Models\Campus;
 use App\Models\UnifiedItem;
+use App\Services\RoomInventoryXlsx;
+use Filament\Actions\Action;
 use Filament\Pages\Page;
 use Illuminate\Support\Facades\Auth;
 use Livewire\Attributes\Url;
@@ -90,15 +92,55 @@ class ItemRecapitulation extends Page
         return Auth::user()?->hasPermissionTo('reports.rekapitulasi.view') ?? false;
     }
 
+    protected function getHeaderActions(): array
+    {
+        return [
+            Action::make('exportRoomInventory')
+                ->label('Export Excel Ruangan')
+                ->icon('heroicon-o-document-arrow-down')
+                ->visible(fn () => $this->campus !== null && $this->room !== null && static::canExportRoom())
+                ->authorize(fn () => static::canExportRoom())
+                ->action(fn () => $this->exportRoomInventory()),
+        ];
+    }
+
+    private static function canExportRoom(): bool
+    {
+        return static::canAccess() && (Auth::user()?->hasPermissionTo('reports.export') ?? false);
+    }
+
+    public function exportRoomInventory(): \Symfony\Component\HttpFoundation\StreamedResponse
+    {
+        abort_unless(static::canExportRoom(), 403);
+        [$campus, $room] = $this->selectedLocation();
+        abort_unless($campus && $room, 404);
+        $exportedAt = now();
+
+        return response()->streamDownload(function () use ($campus, $room, $exportedAt) {
+            $count = app(RoomInventoryXlsx::class)->write('php://output', $campus, $room, $exportedAt);
+            \App\Services\AuditLogger::log(
+                action: \App\Enums\AuditAction::EXPORT_EXCEL,
+                metadata: ['format' => 'xlsx', 'type' => 'room_inventory', 'campus_id' => $campus->id,
+                    'location_id' => $room->id, 'record_count' => $count],
+            );
+        }, 'Inventaris_Ruangan_'.$room->id.'_'.$exportedAt->format('Y-m-d_His').'.xlsx', [
+            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        ]);
+    }
+
+    private function selectedLocation(): array
+    {
+        abort_if($this->room !== null && $this->campus === null, 404);
+        $campus = $this->campus !== null ? Campus::findOrFail($this->campus) : null;
+        $room = $this->room !== null ? $campus->locations()->findOrFail($this->room) : null;
+
+        return [$campus, $room];
+    }
+
     protected function getViewData(): array
     {
         abort_unless(static::canAccess(), 403);
-        abort_if($this->room !== null && $this->campus === null, 404);
-
-        $campus = $this->campus !== null ? Campus::findOrFail($this->campus) : null;
-        $room = $this->room !== null
-            ? $campus->locations()->findOrFail($this->room)
-            : null;
+        [$campus, $room] = $this->selectedLocation();
 
         // Use the same eligibility rules as Semua Barang, without cached totals.
         $query = UnifiedItem::query()->toBase();

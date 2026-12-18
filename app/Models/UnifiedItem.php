@@ -25,17 +25,23 @@ class UnifiedItem extends Model
         return new \App\Builders\UnifiedItemBuilder($query);
     }
 
+    /** Shared inclusion rules for the catalogue, recap and room export. */
+    public static function eligibleAssetsQuery(): \Illuminate\Database\Query\Builder
+    {
+        return DB::table('assets')
+            ->whereNull('assets.deleted_at')
+            ->whereNotIn('assets.status', ['baru_dilaporkan', 'menunggu_pengecekan']);
+    }
+
     protected static function booted()
     {
         static::addGlobalScope('unified', function (Builder $builder) {
-            $assets = DB::table('assets')
+            $assets = static::eligibleAssetsQuery()
                 ->leftJoin('categories', 'assets.category_id', '=', 'categories.id')
                 ->leftJoin('classifications', 'assets.classification_id', '=', 'classifications.id')
                 ->leftJoin('campuses', 'assets.campus_id', '=', 'campuses.id')
                 ->leftJoin('locations', 'assets.location_id', '=', 'locations.id')
                 ->leftJoin('purchase_items', 'assets.purchase_item_id', '=', 'purchase_items.id')
-                ->whereNull('assets.deleted_at')
-                ->whereNotIn('assets.status', ['baru_dilaporkan', 'menunggu_pengecekan'])
                 ->select(
                     DB::raw("CONCAT('asset_', assets.id) as id"),
                     'assets.id as raw_id',
