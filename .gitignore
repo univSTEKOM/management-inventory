@@ -26,6 +26,7 @@ _ide_helper.php
 Homestead.json
 Homestead.yaml
 Thumbs.db
+.local
 
 **/caddy
 frankenphp

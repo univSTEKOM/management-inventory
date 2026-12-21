@@ -29,6 +29,27 @@ class RoomInventoryExportTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_confirmed_composite_identity_combines_sources_without_mixing_rooms_categories_or_units(): void
+    {
+        $asset = $this->individual(['name' => 'Keyboard', 'brand' => 'A', 'unit' => 'Unit', 'kondisi' => 'good']);
+        foreach (['minor_damage', 'major_damage', 'unchecked', null, '', 'unexpected'] as $condition) {
+            $this->individual(['name' => 'Keyboard', 'brand' => 'A', 'unit' => 'Unit',
+                'category_id' => $asset->category_id, 'kondisi' => $condition], $asset);
+        }
+        $this->balance($asset, ['name' => 'Keyboard', 'brand' => 'A', 'unit' => 'Unit', 'quantity' => 8, 'kondisi' => 'unchecked']);
+        $this->individual(['name' => 'Keyboard', 'brand' => 'B', 'unit' => 'Unit', 'category_id' => $asset->category_id], $asset);
+        $this->individual(['name' => 'Keyboard', 'brand' => 'A', 'unit' => 'Box', 'category_id' => $asset->category_id], $asset);
+        $this->individual(['name' => 'Keyboard', 'brand' => 'A', 'unit' => 'Unit'], $asset);
+        $this->individual(['name' => 'Keyboard', 'brand' => 'A', 'unit' => 'Unit']);
+        $rows = collect($this->rows($asset));
+        $this->assertCount(4, $rows);
+        $this->assertSame(18, $rows->sum('total'));
+        $combined = $rows->first(fn ($row) => $row['brand'] === 'A' && $row['unit'] === 'Unit' && $row['total'] === 15);
+        $this->assertNotNull($combined);
+        $this->assertEquals(['good'=>1, 'minor_damage'=>1, 'major_damage'=>1, 'unchecked'=>9, ''=>2, 'unexpected'=>1], $combined['conditions']);
+        $this->assertEquals(18, UnifiedItem::query()->toBase()->where('campus_id', $asset->campus_id)->where('location_id', $asset->location_id)->sum('quantity'));
+    }
+
     private function login(array $permissions = ['reports.rekapitulasi.view', 'reports.export']): User
     {
         $user = User::factory()->create();
@@ -43,9 +64,23 @@ class RoomInventoryExportTest extends TestCase
 
     private function individual(array $attributes = [], ?Asset $placement = null): Asset
     {
+        if (isset($attributes['category_id']) && ! isset($attributes['classification_id'])) {
+            $attributes['classification_id'] = $placement && $attributes['category_id'] === $placement->category_id
+                ? $placement->classification_id
+                : \App\Models\Category::findOrFail($attributes['category_id'])->classifications()->value('classifications.id');
+        }
+
         return Asset::factory()->create($attributes + ($placement ? [
             'campus_id' => $placement->campus_id, 'location_id' => $placement->location_id,
         ] : []) + ['name' => 'CCTV', 'brand' => 'Hikvision', 'kondisi' => 'good', 'unit' => 'Unit']);
+    }
+
+    private function sameGroup(Asset $placement, array $attributes = []): Asset
+    {
+        return $this->individual($attributes + [
+            'category_id' => $placement->category_id,
+            'classification_id' => $placement->classification_id,
+        ], $placement);
     }
 
     private function balance(Asset $placement, array $attributes = []): InventoryBalance
@@ -91,8 +126,10 @@ class RoomInventoryExportTest extends TestCase
     {
         $asset = $this->individual(['classification_id' => Classification::factory()->create(['slug' => 'aset'])->id]);
         AssetPurchase::factory()->create(['asset_id' => $asset->id, 'quantity' => 50]);
-        $this->individual(['name' => ' CCTV ', 'brand' => ' Hikvision ', 'classification_id' => Classification::factory()->create(['slug' => 'inventaris'])->id], $asset);
-        $this->individual(['brand' => 'Infinity', 'kondisi' => 'major_damage'], $asset);
+        $inventaris = Classification::factory()->create(['slug' => 'inventaris']);
+        $asset->category->classifications()->syncWithoutDetaching([$inventaris->id]);
+        $this->individual(['name' => ' CCTV ', 'brand' => ' Hikvision ', 'category_id' => $asset->category_id, 'classification_id' => $inventaris->id], $asset);
+        $this->sameGroup($asset, ['brand' => 'Infinity', 'kondisi' => 'major_damage']);
         $this->balance($asset);
         $rows = collect($this->rows($asset))->keyBy('brand');
         $this->assertCount(2, $rows);
@@ -107,12 +144,12 @@ class RoomInventoryExportTest extends TestCase
         $asset = $this->individual();
         $this->balance($asset);
         foreach (['baru_dilaporkan', 'menunggu_pengecekan'] as $status) {
-            $this->individual(['status' => $status], $asset);
+            $this->sameGroup($asset, ['status' => $status]);
         }
-        $this->individual(['deleted_at' => now()], $asset);
-        $this->individual(['status' => 'reclassified', 'deleted_at' => now()], $asset);
-        $this->individual(['status' => 'lost'], $asset); // Existing recap includes it.
-        $moved = $this->individual([], $asset);
+        $this->sameGroup($asset, ['deleted_at' => now()]);
+        $this->sameGroup($asset, ['status' => 'reclassified', 'deleted_at' => now()]);
+        $this->sameGroup($asset, ['status' => 'lost']); // Existing recap includes it.
+        $moved = $this->sameGroup($asset);
         $destination = Location::factory()->create(['campus_id' => $asset->campus_id]);
         $moved->update(['location_id' => $destination->id]);
         $this->assertDatabaseHas('asset_location_histories', ['asset_id' => $moved->id, 'old_location_id' => $asset->location_id]);
@@ -124,9 +161,9 @@ class RoomInventoryExportTest extends TestCase
     public function test_blank_brands_and_conditions_unknown_conditions_and_zero_or_negative_balances_are_not_reinterpreted(): void
     {
         $asset = $this->individual(['brand' => null, 'kondisi' => null]);
-        $this->individual(['brand' => '', 'kondisi' => '  '], $asset);
-        $this->individual(['brand' => ' ', 'kondisi' => "\t\r\n"], $asset);
-        $this->individual(['brand' => ' ', 'kondisi' => 'custom'], $asset);
+        $this->sameGroup($asset, ['brand' => '', 'kondisi' => '  ']);
+        $this->sameGroup($asset, ['brand' => ' ', 'kondisi' => "\t\r\n"]);
+        $this->sameGroup($asset, ['brand' => ' ', 'kondisi' => 'custom']);
         $this->balance($asset, ['brand' => null, 'quantity' => -2, 'kondisi' => 'Good']);
         $this->balance($asset, ['name' => 'Empty balance', 'quantity' => 0]);
         $rows = collect($this->rows($asset))->keyBy('name');
@@ -138,31 +175,36 @@ class RoomInventoryExportTest extends TestCase
         $this->assertSame(['good', 'minor_damage', 'major_damage', 'unchecked', 'Good', 'custom', ''], array_keys($columns));
     }
 
-    public function test_distinct_notes_are_separate_from_quantities_and_mixed_units_categories_are_visible(): void
+    public function test_distinct_notes_are_separate_from_quantities_and_different_units_categories_stay_separate(): void
     {
         $asset = $this->individual(['notes' => 'First note']);
-        $this->individual(['notes' => 'First note'], $asset);
-        $this->individual(['notes' => 'Second note', 'unit' => 'Box'], $asset);
+        $this->sameGroup($asset, ['notes' => 'First note']);
+        $this->sameGroup($asset, ['notes' => 'Second note', 'unit' => 'Box']);
+        $this->individual(['notes' => 'Different category note'], $asset);
         $this->balance($asset, ['notes' => 'Balance note']);
-        $row = $this->rows($asset)[0];
-        $this->assertSame(10, $row['total']);
-        $this->assertSame(1, substr_count($row['notes'], 'First note'));
-        $this->assertStringContainsString('Second note', $row['notes']);
-        $this->assertStringContainsString('Balance note', $row['notes']);
-        $this->assertStringContainsString('Beragam satuan (2)', $row['notes']);
-        $this->assertStringContainsString('Beragam kategori (3)', $row['notes']);
-        $this->assertCount(3, app(RoomInventorySummary::class)->notes($asset->campus_id, $asset->location_id)->all());
+        $rows = collect($this->rows($asset));
+        $this->assertCount(3, $rows);
+        $this->assertSame(11, $rows->sum('total'));
+        $unitRow = $rows->first(fn ($row) => $row['unit'] === 'Unit' && $row['total'] === 9);
+        $this->assertNotNull($unitRow);
+        $this->assertSame(1, substr_count($unitRow['notes'], 'First note'));
+        $this->assertStringContainsString('Balance note', $unitRow['notes']);
+        $this->assertStringNotContainsString('Satuan:', $unitRow['notes']);
+        $this->assertStringNotContainsString('Catatan Sumber', $unitRow['notes']);
+        $this->assertCount(4, app(RoomInventorySummary::class)->notes($asset->campus_id, $asset->location_id)->all());
     }
 
     public function test_zero_and_case_distinct_notes_are_preserved_but_whitespace_notes_are_ignored(): void
     {
         $asset = $this->individual(['notes' => '0']);
-        $this->individual(['notes' => 'Note'], $asset);
-        $this->individual(['notes' => 'note'], $asset);
-        $this->individual(['notes' => "\t\n "], $asset);
+        $this->sameGroup($asset, ['notes' => 'Note']);
+        $this->sameGroup($asset, ['notes' => 'note']);
+        $this->sameGroup($asset, ['notes' => "\t\n "]);
+        $this->sameGroup($asset, ['notes' => '(tahun perolehan tidak diketahui, harga perolehan tidak diketahui)']);
         $row = $this->rows($asset)[0];
-        $this->assertStringContainsString("0\n", $row['notes']);
+        $this->assertStringContainsString('0', $row['notes']);
         $this->assertStringContainsString('Note', $row['notes']);
+        $this->assertStringNotContainsString('tahun perolehan tidak diketahui', $row['notes']);
         $notes = app(RoomInventorySummary::class)->notes($asset->campus_id, $asset->location_id)->pluck('notes')->all();
         $this->assertEqualsCanonicalizing(['0', 'Note', 'note'], $notes);
     }
@@ -174,31 +216,33 @@ class RoomInventoryExportTest extends TestCase
         $this->assertSame(['good' => 'Baik', 'minor_damage' => 'Rusak Ringan', 'major_damage' => 'Rusak Berat'], $provider->assessedOptions());
     }
 
-    public function test_real_xlsx_has_dynamic_ordered_columns_numeric_totals_styles_filters_and_literal_strings(): void
+    public function test_real_xlsx_has_five_condition_columns_formulas_styles_logo_and_literal_strings(): void
     {
-        config(['inventory_conditions' => ['minor_damage' => 'Rusak Ringan', 'good' => 'Baik', 'future' => 'Kondisi Baru']]);
         $asset = $this->individual(['name' => '=1+1', 'brand' => '+Brand', 'notes' => '=HYPERLINK("https://example.invalid")']);
         $this->balance($asset, ['name' => '=1+1', 'brand' => '+Brand']);
-        $this->individual(['name' => '=1+1', 'brand' => '+Brand', 'kondisi' => 'custom', 'notes' => '@SUM(A1)'], $asset);
-        $this->individual(['name' => '=1+1', 'brand' => '+Brand', 'kondisi' => 'future'], $asset);
+        $this->sameGroup($asset, ['name' => '=1+1', 'brand' => '+Brand', 'kondisi' => 'custom', 'notes' => '@SUM(A1)']);
+        $this->sameGroup($asset, ['name' => '=1+1', 'brand' => '+Brand', 'kondisi' => 'future']);
         $this->workbook($asset, function ($book, $path, $count) {
             $sheet = $book->getSheet(0);
             $this->assertSame(1, $count);
-            $this->assertSame(['Nama Barang', 'Merek', 'Rusak Ringan', 'Baik', 'Kondisi Baru', 'custom (tidak terkonfigurasi)', 'Tidak Diisi', 'Total Quantity', 'Keterangan / Catatan'], $sheet->rangeToArray('A4:I4')[0]);
-            $this->assertSame([7, 1, 1, 1, 0, 10], array_map('intval', $sheet->rangeToArray('C5:H5')[0]));
-            $this->assertSame('n', $sheet->getCell('C5')->getDataType());
-            $this->assertSame('inlineStr', $sheet->getCell('A5')->getDataType());
-            $this->assertSame('=1+1', (string) $sheet->getCell('A5')->getValue());
-            $this->assertSame('GRAND TOTAL', (string) $sheet->getCell('A6')->getValue());
-            $this->assertEquals(10, $sheet->getCell('H6')->getValue());
-            $this->assertSame('C5', $sheet->getFreezePane());
-            $this->assertSame('A4:I5', $sheet->getAutoFilter()->getRange());
-            $this->assertContains('A1:I1', $sheet->getMergeCells());
-            $this->assertTrue($sheet->getStyle('I5')->getAlignment()->getWrapText());
-            $this->assertSame('thin', $sheet->getStyle('A5')->getBorders()->getBottom()->getBorderStyle());
-            $this->assertGreaterThan(30, $sheet->getColumnDimension('I')->getWidth());
-            $this->assertStringContainsString('BHP:', (string) $book->getSheetByName('Informasi')->getCell('A3')->getValue());
-            $this->assertSame(3, $book->getSheetCount());
+            $this->assertSame(['No', 'Nama Barang', 'Merek / Tipe', 'KONDISI', null, null, null, null, 'Jumlah', 'Satuan', 'Keterangan'], $sheet->rangeToArray('B13:L13')[0]);
+            $this->assertSame(['Baik', 'Rusak Ringan', 'Rusak Berat', 'Belum Dicek', 'Tidak Teridentifikasi'], $sheet->rangeToArray('E14:I14')[0]);
+            $this->assertSame([1, 7, 0, 0, 2], array_map('intval', $sheet->rangeToArray('E15:I15')[0]));
+            $this->assertSame('=SUM(E15:I15)', $sheet->getCell('J15')->getValue());
+            $this->assertEquals(10, $sheet->getCell('J15')->getCalculatedValue());
+            $this->assertSame('s', $sheet->getCell('C15')->getDataType());
+            $this->assertSame('=1+1', (string) $sheet->getCell('C15')->getValue());
+            $this->assertSame('+Brand', (string) $sheet->getCell('D15')->getValue());
+            $this->assertSame('GRAND TOTAL', (string) $sheet->getCell('B16')->getValue());
+            $this->assertSame('=SUM(J15:J15)', $sheet->getCell('J16')->getValue());
+            $this->assertEquals(10, $sheet->getCell('J16')->getCalculatedValue());
+            $this->assertContains('B1:L1', $sheet->getMergeCells());
+            $this->assertContains('E13:I13', $sheet->getMergeCells());
+            $this->assertTrue($sheet->getStyle('L15')->getAlignment()->getWrapText());
+            $this->assertSame('thin', $sheet->getStyle('B15')->getBorders()->getBottom()->getBorderStyle());
+            $this->assertGreaterThan(25, $sheet->getColumnDimension('L')->getWidth());
+            $this->assertCount(1, $sheet->getDrawingCollection());
+            $this->assertSame(2, $book->getSheetCount());
             $zip = new ZipArchive;
             $this->assertTrue($zip->open($path));
             try {
@@ -207,7 +251,6 @@ class RoomInventoryExportTest extends TestCase
                 foreach (['xl/worksheets/sheet1.xml', 'xl/worksheets/sheet2.xml'] as $entry) {
                     $xml = $zip->getFromName($entry);
                     $this->assertNotFalse(simplexml_load_string($xml));
-                    $this->assertDoesNotMatchRegularExpression('/<f(?:\s|>)/', $xml);
                 }
             } finally {
                 $zip->close();
@@ -219,14 +262,14 @@ class RoomInventoryExportTest extends TestCase
     {
         $long = str_repeat('📝', 16000);
         $asset = $this->individual(['notes' => $long]);
-        $this->individual(['notes' => 'Other note'], $asset);
+        $this->sameGroup($asset, ['notes' => 'Other note']);
         $this->workbook($asset, function ($book) use ($long) {
             $sheet = $book->getSheetByName('Catatan Sumber');
             $notes = $sheet->rangeToArray('D2:D'.$sheet->getHighestDataRow());
             $this->assertCount(3, $notes);
             $reconstructed = implode('', array_map(fn ($row) => $row[0], array_filter($notes, fn ($row) => $row[0] !== 'Other note')));
             $this->assertSame($long, $reconstructed);
-            $this->assertStringContainsString('Catatan Sumber', (string) $book->getSheet(0)->getCell('I5')->getValue());
+            $this->assertStringContainsString('📝', (string) $book->getSheet(0)->getCell('L15')->getValue());
         });
     }
 
@@ -236,11 +279,11 @@ class RoomInventoryExportTest extends TestCase
         $this->workbook($asset, function ($book, $path, $count) {
             $sheet = $book->getSheet(0);
             $this->assertSame(0, $count);
-            $this->assertSame('Nama Barang', (string) $sheet->getCell('A4')->getValue());
-            $this->assertSame('GRAND TOTAL', (string) $sheet->getCell('A5')->getValue());
-            $this->assertEquals(0, $sheet->getCell('H5')->getValue());
-            $this->assertSame(5, $sheet->getHighestDataRow());
-            $this->assertSame('A4:I4', $sheet->getAutoFilter()->getRange());
+            $this->assertSame('Nama Barang', (string) $sheet->getCell('C13')->getValue());
+            $this->assertSame('GRAND TOTAL', (string) $sheet->getCell('B15')->getValue());
+            $this->assertSame('=SUM(0)', $sheet->getCell('J15')->getValue());
+            $this->assertEquals(0, $sheet->getCell('J15')->getCalculatedValue());
+            $this->assertCount(1, $sheet->getDrawingCollection());
         });
     }
 
@@ -248,34 +291,35 @@ class RoomInventoryExportTest extends TestCase
     {
         $asset = $this->individual();
         $this->balance($asset);
-        $this->individual(['brand' => 'Other', 'kondisi' => 'major_damage'], $asset);
-        $this->individual(['brand' => 'Other', 'kondisi' => 'major_damage'], $asset);
+        $this->sameGroup($asset, ['brand' => 'Other', 'kondisi' => 'major_damage']);
+        $this->sameGroup($asset, ['brand' => 'Other', 'kondisi' => 'major_damage']);
         $this->workbook($asset, function ($book, $path, $count) {
+            $sheet = $book->getSheet(0);
             $this->assertSame(2, $count);
-            $this->assertSame([1, 7, 2, 0, 0, 10], array_map('intval', $book->getSheet(0)->rangeToArray('C7:H7')[0]));
-            $this->assertContains('A5:A6', $book->getSheet(0)->getMergeCells());
-            $this->assertSame('', (string) $book->getSheet(0)->getCell('A6')->getValue());
+            $this->assertSame([1, 7, 2, 0, 0, 10], array_map(fn ($c) => (int) $sheet->getCell($c.'17')->getCalculatedValue(), range('E', 'J')));
+            $this->assertContains('C15:C16', $sheet->getMergeCells());
+            $this->assertSame('', (string) $sheet->getCell('C16')->getValue());
         });
     }
 
     public function test_item_names_merge_across_brands_and_stop_before_the_next_item(): void
     {
         $asset = $this->individual();
-        $this->individual(['name' => 'cctv', 'brand' => 'Other'], $asset);
-        $this->individual(['name' => 'Router', 'brand' => 'A'], $asset);
-        $this->individual(['name' => 'Router', 'brand' => 'B'], $asset);
-        $this->individual(['name' => 'Switch', 'brand' => 'A'], $asset);
+        $this->sameGroup($asset, ['name' => 'cctv', 'brand' => 'Other']);
+        $this->sameGroup($asset, ['name' => 'Router', 'brand' => 'A']);
+        $this->sameGroup($asset, ['name' => 'Router', 'brand' => 'B']);
+        $this->sameGroup($asset, ['name' => 'Switch', 'brand' => 'A']);
         $this->workbook($asset, function ($book, $path, $count) {
             $sheet = $book->getSheet(0);
             $this->assertSame(5, $count);
-            $this->assertContains('A5:A6', $sheet->getMergeCells());
-            $this->assertContains('A7:A8', $sheet->getMergeCells());
-            $this->assertSame('CCTV', (string) $sheet->getCell('A5')->getValue());
-            $this->assertSame('', (string) $sheet->getCell('A6')->getValue());
-            $this->assertSame('Router', (string) $sheet->getCell('A7')->getValue());
-            $this->assertSame('', (string) $sheet->getCell('A8')->getValue());
-            $this->assertSame('Switch', (string) $sheet->getCell('A9')->getValue());
-            $this->assertSame('GRAND TOTAL', (string) $sheet->getCell('A10')->getValue());
+            $this->assertContains('C15:C16', $sheet->getMergeCells());
+            $this->assertContains('C17:C18', $sheet->getMergeCells());
+            $this->assertSame('CCTV', (string) $sheet->getCell('C15')->getValue());
+            $this->assertSame('', (string) $sheet->getCell('C16')->getValue());
+            $this->assertSame('Router', (string) $sheet->getCell('C17')->getValue());
+            $this->assertSame('', (string) $sheet->getCell('C18')->getValue());
+            $this->assertSame('Switch', (string) $sheet->getCell('C19')->getValue());
+            $this->assertSame('GRAND TOTAL', (string) $sheet->getCell('B20')->getValue());
         });
     }
 
@@ -337,7 +381,7 @@ class RoomInventoryExportTest extends TestCase
             try {
                 file_put_contents($path, base64_decode($component->effects['download']['content']));
                 $book = IOFactory::load($path);
-                $this->assertEquals(8, $book->getSheet(0)->getCell('H5')->getValue());
+                $this->assertEquals(8, $book->getSheet(0)->getCell('J15')->getCalculatedValue());
                 $book->disconnectWorksheets();
             } finally {
                 @unlink($path);
@@ -356,5 +400,58 @@ class RoomInventoryExportTest extends TestCase
         $this->assertCount(102, $rows);
         $this->assertSame(203, array_sum(array_column($rows, 'total')));
         $this->assertSame('Item 101', $rows[101]['name']);
+    }
+
+    public function test_reconciles_database_recapitulation_page_summary_and_excel_totals(): void
+    {
+        $this->login();
+        $aset = Classification::factory()->create(['slug' => 'aset']);
+        $inventaris = Classification::factory()->create(['slug' => 'inventaris']);
+
+        $anchor = $this->individual(['name' => 'Kursi', 'brand' => 'Chitose', 'unit' => 'Unit', 'kondisi' => 'good', 'classification_id' => $aset->id]);
+        $anchor->category->classifications()->syncWithoutDetaching([$inventaris->id]);
+
+        $this->individual(['name' => 'Kursi', 'brand' => 'Chitose', 'unit' => 'Unit', 'kondisi' => 'minor_damage', 'category_id' => $anchor->category_id, 'classification_id' => $inventaris->id], $anchor);
+        $this->sameGroup($anchor, ['name' => 'Kursi', 'brand' => 'Chitose', 'unit' => 'Unit', 'kondisi' => 'major_damage']);
+        $this->sameGroup($anchor, ['name' => 'Kursi', 'brand' => 'Chitose', 'unit' => 'Unit', 'kondisi' => 'unchecked']);
+        $this->sameGroup($anchor, ['name' => 'Kursi', 'brand' => 'Chitose', 'unit' => 'Unit', 'kondisi' => null]);
+        $this->balance($anchor, ['name' => 'Kursi', 'brand' => 'Chitose', 'unit' => 'Unit', 'quantity' => 5, 'kondisi' => 'good']);
+        $this->balance($anchor, ['name' => 'Kertas', 'brand' => 'A4', 'unit' => 'Rim', 'quantity' => 4, 'kondisi' => 'custom']);
+
+        // Noise in another room that must remain isolated.
+        $this->individual(['name' => 'Kursi', 'brand' => 'Chitose', 'unit' => 'Unit', 'kondisi' => 'good']);
+
+        $dbAssetCount = Asset::query()->where('campus_id', $anchor->campus_id)->where('location_id', $anchor->location_id)->count();
+        $dbSupplyQty = (int) InventoryBalance::query()->where('campus_id', $anchor->campus_id)->where('location_id', $anchor->location_id)->sum('quantity');
+        $unifiedTotal = (int) UnifiedItem::query()->toBase()->where('campus_id', $anchor->campus_id)->where('location_id', $anchor->location_id)->sum('quantity');
+
+        $page = new class extends ItemRecapitulation
+        {
+            public function data(): array
+            {
+                return $this->getViewData();
+            }
+        };
+        $page->campus = $anchor->campus_id;
+        $page->room = $anchor->location_id;
+        $pageData = $page->data();
+        $pageTotal = (int) $pageData['individualCount'] + (int) $pageData['stockQuantity'];
+
+        $summaryRows = collect($this->rows($anchor));
+        $summaryTotal = (int) $summaryRows->sum('total');
+
+        $this->assertSame(5, $dbAssetCount);
+        $this->assertSame(9, $dbSupplyQty);
+        $this->assertSame(14, $unifiedTotal);
+        $this->assertSame($unifiedTotal, $pageTotal);
+        $this->assertSame($unifiedTotal, $summaryTotal);
+
+        $this->workbook($anchor, function ($book, $path, $count) use ($unifiedTotal) {
+            $sheet = $book->getSheet(0);
+            $this->assertSame(2, $count);
+            $totalRow = 15 + $count;
+            $this->assertSame('GRAND TOTAL', (string) $sheet->getCell('B'.$totalRow)->getValue());
+            $this->assertSame([6, 1, 1, 1, 5, $unifiedTotal], array_map(fn ($c) => (int) $sheet->getCell($c.$totalRow)->getCalculatedValue(), range('E', 'J')));
+        });
     }
 }

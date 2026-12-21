@@ -175,17 +175,19 @@ class UnifiedItemResource extends Resource
                     ->label('Kondisi')
                     ->toggleable()
                     ->badge()
-                    ->formatStateUsing(fn (?string $state): string => match ($state) {
+                    ->formatStateUsing(fn (?string $state): string => match (trim((string) $state)) {
                         'good' => 'Baik',
                         'minor_damage' => 'Rusak Ringan',
                         'major_damage' => 'Rusak Berat',
-                        default => $state ?? '-',
+                        'unchecked' => 'Belum Dicek',
+                        default => 'Tidak Teridentifikasi',
                     })
-                    ->color(fn (?string $state): string => match ($state) {
+                    ->color(fn (?string $state): string|array => match (trim((string) $state)) {
                         'good' => 'success',
                         'minor_damage' => 'warning',
                         'major_damage' => 'danger',
-                        default => 'gray',
+                        'unchecked' => 'warning',
+                        default => \Filament\Support\Colors\Color::Purple,
                     })
                     ->sortable(),
             ])
@@ -247,11 +249,26 @@ class UnifiedItemResource extends Resource
                     ]),
                 Tables\Filters\SelectFilter::make('kondisi')
                     ->label('Kondisi')
-                    ->options([
-                        'good' => 'Baik',
-                        'minor_damage' => 'Rusak Ringan',
-                        'major_damage' => 'Rusak Berat',
-                    ]),
+                    ->options(fn () => app(\App\Support\InventoryConditions::class)->options() + [
+                        'unidentified' => 'Tidak Teridentifikasi',
+                    ])
+                    ->query(function (Builder $query, array $data): Builder {
+                        $value = $data['value'] ?? null;
+                        if ($value === null || $value === '') {
+                            return $query;
+                        }
+                        if ($value === 'unidentified') {
+                            $known = array_keys(app(\App\Support\InventoryConditions::class)->options());
+
+                            return $query->where(function (Builder $q) use ($known) {
+                                $q->whereNull('kondisi')
+                                    ->orWhereRaw("kondisi REGEXP '^[[:space:]]*$'")
+                                    ->orWhereNotIn('kondisi', $known);
+                            });
+                        }
+
+                        return $query->where('kondisi', $value);
+                    }),
                 Tables\Filters\Filter::make('campus_location')
                     // Dropdown Gedung/Ruangan dirender di toolbar tabel (lihat
                     // AppServiceProvider); field hidden ini cuma nampung state-nya.

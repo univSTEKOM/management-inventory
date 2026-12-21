@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\Asset;
 use App\Models\UnifiedItem;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
@@ -14,6 +15,8 @@ class RoomInventorySummary
     private const BRAND = "COALESCE(NULLIF(TRIM(brand), ''), '')";
 
     private const CONDITION = "CASE WHEN kondisi IS NULL OR kondisi REGEXP '^[[:space:]]*$' THEN '' ELSE TRIM(kondisi) END";
+
+    private const UNIT = "COALESCE(NULLIF(TRIM(unit_name), ''), '')";
 
     /** No history or purchase join can multiply quantities. No model/cache hydration. */
     private function source(int $campusId, int $roomId): Builder
@@ -49,13 +52,13 @@ class RoomInventorySummary
     public function rows(int $campusId, int $roomId): LazyCollection
     {
         $groups = $this->source($campusId, $roomId)
-            ->selectRaw(self::NAME.' as item_name, '.self::BRAND.' as brand')
-            ->selectRaw('DENSE_RANK() OVER (ORDER BY '.self::NAME.') as name_group')
+            ->selectRaw(self::NAME.' as item_name, '.self::BRAND.' as brand, '.self::UNIT.' as unit_key, category_id')
+            ->selectRaw('DENSE_RANK() OVER (ORDER BY '.self::NAME.', category_id, '.self::UNIT.') as name_group')
             ->selectRaw("COUNT(DISTINCT category_id) as category_count,
                 COUNT(DISTINCT COALESCE(NULLIF(TRIM(unit_name), ''), 'Tidak Diisi')) as unit_count,
                 MIN(COALESCE(NULLIF(TRIM(unit_name), ''), 'Tidak Diisi')) as unit_name")
-            ->groupByRaw(self::NAME.', '.self::BRAND)
-            ->orderBy('item_name')->orderBy('brand');
+            ->groupByRaw(self::NAME.', category_id, '.self::UNIT.', '.self::BRAND)
+            ->orderBy('item_name')->orderBy('category_id')->orderBy('unit_key')->orderBy('brand');
 
         return LazyCollection::make(function () use ($groups, $campusId, $roomId) {
             foreach ($groups->lazy(100)->chunk(100) as $batch) {
@@ -63,8 +66,8 @@ class RoomInventorySummary
                 $cases = [];
                 $bindings = [];
                 foreach ($batch->values() as $index => $group) {
-                    $cases[] = 'WHEN '.self::NAME.' = ? AND '.self::BRAND.' = ? THEN '.$index;
-                    array_push($bindings, $group->item_name, $group->brand);
+                    $cases[] = 'WHEN '.self::NAME.' = ? AND category_id <=> ? AND '.self::UNIT.' = ? AND '.self::BRAND.' = ? THEN '.$index;
+                    array_push($bindings, $group->item_name, $group->category_id, $group->unit_key, $group->brand);
                     $rows[$index] = [
                         'name' => $group->item_name, 'brand' => $group->brand,
                         'name_group' => (int) $group->name_group,
@@ -93,9 +96,15 @@ class RoomInventorySummary
                 $notes = (clone $tagged)->selectRaw('export_group, notes, SHA2(notes, 256) as note_identity')
                     ->whereNotNull('notes')->whereRaw("notes REGEXP '[^[:space:]]'")
                     ->distinct()->orderBy('export_group')->orderBy('note_identity');
+                $seenNotes = [];
                 foreach ($notes->lazy(500) as $note) {
+                    $cleaned = trim((string) $note->notes) === '0' ? '0' : Asset::cleanNotes($note->notes);
+                    if ($cleaned === null || isset($seenNotes[$note->export_group][$cleaned])) {
+                        continue;
+                    }
+                    $seenNotes[$note->export_group][$cleaned] = true;
                     $text = &$rows[$note->export_group]['notes'];
-                    $combined = $text.($text === '' ? '' : "\n").$note->notes;
+                    $combined = $text.($text === '' ? '' : "\n").$cleaned;
                     if (mb_strlen($combined) > 12000) {
                         $rows[$note->export_group]['notes_truncated'] = true;
                     }
@@ -106,15 +115,6 @@ class RoomInventorySummary
                 }
 
                 foreach ($rows as $row) {
-                    $warnings = ['Satuan: '.$row['unit']];
-                    if ($row['unit_count'] > 1) {
-                        $warnings = ['Beragam satuan ('.$row['unit_count'].'); jumlah mencakup satuan berbeda.'];
-                    }
-                    if ($row['category_count'] > 1) {
-                        $warnings[] = 'Beragam kategori ('.$row['category_count'].').';
-                    }
-                    $warnings[] = ($row['notes_truncated'] ? 'Pratinjau catatan dipotong. ' : '').'Catatan lengkap: sheet Catatan Sumber.';
-                    $row['notes'] = implode("\n", array_filter([$row['notes'], ...$warnings], fn ($part) => $part !== ''));
                     yield $row;
                 }
             }
@@ -127,6 +127,13 @@ class RoomInventorySummary
         return $this->source($campusId, $roomId)
             ->selectRaw(self::NAME.' as item_name, '.self::BRAND.' as brand, notes, SHA2(notes, 256) as note_identity')
             ->whereNotNull('notes')->whereRaw("notes REGEXP '[^[:space:]]'")->distinct()
-            ->orderBy('item_name')->orderBy('brand')->orderBy('note_identity')->lazy(500);
+            ->orderBy('item_name')->orderBy('brand')->orderBy('note_identity')->lazy(500)
+            ->map(function ($row) {
+                $row->notes = trim((string) $row->notes) === '0' ? '0' : Asset::cleanNotes($row->notes);
+
+                return $row;
+            })
+            ->filter(fn ($row) => $row->notes !== null)
+            ->values();
     }
 }
