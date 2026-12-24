@@ -93,6 +93,16 @@ class UnifiedItemResource extends Resource
                     ->toggleable()
                     ->searchable()
                     ->sortable(),
+                Tables\Columns\TextColumn::make('classification_name')
+                    ->label('Klasifikasi')
+                    ->toggleable()
+                    ->searchable()
+                    ->sortable(),
+                Tables\Columns\TextColumn::make('category_name')
+                    ->label('Kategori')
+                    ->toggleable()
+                    ->searchable()
+                    ->sortable(),
                 Tables\Columns\TextColumn::make('item_name')
                     ->label('Nama Barang')
                     ->toggleable()
@@ -103,34 +113,16 @@ class UnifiedItemResource extends Resource
                     ->toggleable()
                     ->searchable()
                     ->sortable(),
-                Tables\Columns\TextColumn::make('notes')
-                    ->label('Keterangan')
-                    ->searchable()
+                Tables\Columns\TextColumn::make('quantity')
+                    ->label('QTY')
                     ->toggleable()
-                    ->placeholder('-')
-                    ->formatStateUsing(fn ($state) => Asset::cleanNotes($state))
-                    ->limit(50)
-                    ->tooltip(fn ($state) => Asset::cleanNotes($state)),
+                    ->sortable(),
                 Tables\Columns\TextColumn::make('unit_name')
                     ->label('Satuan')
                     ->toggleable()
                     ->searchable()
                     ->sortable()
                     ->placeholder('-'),
-                Tables\Columns\TextColumn::make('category_name')
-                    ->label('Kategori')
-                    ->toggleable()
-                    ->searchable()
-                    ->sortable(),
-                Tables\Columns\TextColumn::make('classification_name')
-                    ->label('Klasifikasi')
-                    ->toggleable()
-                    ->searchable()
-                    ->sortable(),
-                Tables\Columns\TextColumn::make('quantity')
-                    ->label('QTY')
-                    ->toggleable()
-                    ->sortable(),
                 Tables\Columns\TextColumn::make('campus_name')
                     ->label('Gedung')
                     ->toggleable()
@@ -190,6 +182,14 @@ class UnifiedItemResource extends Resource
                         default => \Filament\Support\Colors\Color::Purple,
                     })
                     ->sortable(),
+                Tables\Columns\TextColumn::make('notes')
+                    ->label('Keterangan')
+                    ->searchable()
+                    ->toggleable()
+                    ->placeholder('-')
+                    ->formatStateUsing(fn ($state) => Asset::cleanNotes($state))
+                    ->limit(50)
+                    ->tooltip(fn ($state) => Asset::cleanNotes($state)),
             ])
             ->defaultSort('created_at', 'desc')
             ->filters([

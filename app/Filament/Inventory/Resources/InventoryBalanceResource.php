@@ -169,6 +169,7 @@ class InventoryBalanceResource extends Resource
                                 'name' => $record->name,
                                 'category_id' => $record->category_id,
                                 'brand' => $record->brand,
+                                'kondisi' => $record->kondisi,
                                 'notes' => $record->notes,
                                 'location_id' => $record->location_id,
                                 'campus_id' => $record->campus_id,
@@ -230,6 +231,11 @@ class InventoryBalanceResource extends Resource
                                 ->relationship('pic', 'name')
                                 ->searchable()
                                 ->preload(),
+                            Forms\Components\Select::make('kondisi')
+                                ->label('Kondisi')
+                                ->options(fn () => app(\App\Support\InventoryConditions::class)->options())
+                                ->placeholder('Pilih kondisi')
+                                ->native(false),
                             Forms\Components\TextInput::make('unit_price')
                                 ->label('Harga Satuan')
                                 ->numeric()
